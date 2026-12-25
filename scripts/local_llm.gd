@@ -21,6 +21,11 @@ var native_parameters := 0
 var generated := 0
 var last_ms := 0
 var _started := 0
+# A bad reply pauses background requests briefly; it does not switch the model off.
+const RETRY_BASE_MS := 5000
+const RETRY_MAX_MS := 300000
+var failure_streak := 0
+var retry_at := 0
 
 func _ready() -> void:
 	request=HTTPRequest.new()
@@ -33,12 +38,33 @@ func _ready() -> void:
 func status() -> String:
 	if not enabled: return "OFF"
 	if busy: return "THINKING"
+	if cooling_down(): return "RETRYING"
 	if native_supported and not force_loopback:
 		return "READY" if native_parameters>0 else "NATIVE"
 	return "LOOPBACK"
 
-func ask(n: Dictionary, allowed: Array, world: String, player_message: String="") -> bool:
-	if not enabled or busy or allowed.is_empty(): return false
+func cooling_down() -> bool:
+	return Time.get_ticks_msec()<retry_at
+
+func set_enabled(value: bool) -> void:
+	enabled=value
+	failure_streak=0
+	retry_at=0
+
+# Recoverable: keep the model on and back off (5 s, 10 s, 20 s ... 5 min).
+func fail_soft(reason: String) -> void:
+	retry_at=Time.get_ticks_msec()+mini(RETRY_MAX_MS,RETRY_BASE_MS<<mini(failure_streak,6))
+	failure_streak+=1
+	failed.emit(reason)
+
+# Unusable runtime or model file: off until the player re-enables it.
+func fail_hard(reason: String) -> void:
+	set_enabled(false)
+	failed.emit(reason)
+
+# A player's own question (urgent) may retry during the back-off.
+func ask(n: Dictionary, allowed: Array, world: String, player_message: String="", urgent: bool=false) -> bool:
+	if not enabled or busy or allowed.is_empty() or (cooling_down() and not urgent): return false
 	pending_allowed=[]
 	for a in allowed:
 		if ACTIONS.has(a) and not pending_allowed.has(a): pending_allowed.append(a)
@@ -53,7 +79,7 @@ func ask(n: Dictionary, allowed: Array, world: String, player_message: String=""
 		if native_engine==null: native_engine=ClassDB.instantiate("KingdomLlama")
 		if native_engine==null:
 			busy=false
-			failed.emit("Native runtime could not start.")
+			fail_hard("Native runtime could not start.")
 			return false
 		# Only the chat delimiters that we supply are parsed as special tokens.
 		var safe_state:=JSON.stringify(situation).replace("<","(").replace(">",")")
@@ -63,14 +89,14 @@ func ask(n: Dictionary, allowed: Array, world: String, player_message: String=""
 		if err!=OK:
 			worker=null
 			busy=false
-			failed.emit("Cannot start native inference worker.")
+			fail_soft("Cannot start native inference worker.")
 			return false
 		return true
 	var body={"model":"local","temperature":0.4,"max_tokens":70,"stream":false,"messages":[{"role":"system","content":SYSTEM},{"role":"user","content":JSON.stringify(situation)}]}
 	var err:=request.request(URL,["Content-Type: application/json"],HTTPClient.METHOD_POST,JSON.stringify(body))
 	if err!=OK:
 		busy=false
-		failed.emit("Cannot connect to local model.")
+		fail_soft("Cannot connect to local model.")
 		return false
 	return true
 
@@ -103,8 +129,8 @@ static func _native_compute(engine: Object,prompt: String,allowed: PackedStringA
 	var parameters: int=engine.parameter_count()
 	if parameters==0:
 		var path:=_model_file()
-		if path.is_empty(): return {"error":"Cannot verify or unpack model; check free storage."}
-		if not engine.load_model(path): return {"error":"Native LLM could not load model."}
+		if path.is_empty(): return {"error":"Cannot verify or unpack model; check free storage.","fatal":true}
+		if not engine.load_model(path): return {"error":"Native LLM could not load model.","fatal":true}
 		parameters=engine.parameter_count()
 	var data:=parse_content(engine.generate(prompt,allowed))
 	if data.is_empty(): return {"error":"Native model did not finish a valid response."}
@@ -118,7 +144,8 @@ func _process(_delta: float) -> void:
 	busy=false
 	if not enabled: return
 	if data.has("error"):
-		failed.emit(data.error)
+		if data.get("fatal",false): fail_hard(data.error)
+		else: fail_soft(data.error)
 		return
 	native_parameters=int(data.parameters)
 	deliver(data)
@@ -153,20 +180,22 @@ static func parse_response(body: String) -> Dictionary:
 
 func deliver(data: Dictionary) -> void:
 	if not pending_allowed.has(data.action):
-		failed.emit("Local model proposed an unavailable action.")
+		fail_soft("Local model proposed an unavailable action.")
 		return
 	last_ms=Time.get_ticks_msec()-_started
 	generated+=1
+	failure_streak=0
+	retry_at=0
 	answered.emit(pending_id,data.action,data.dialogue)
 
 func completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	busy=false
 	if not enabled: return
 	if result!=HTTPRequest.RESULT_SUCCESS or code!=200:
-		failed.emit("Local LLM unavailable; embedded model continues.")
+		fail_soft("Local LLM unavailable; embedded model continues.")
 		return
 	var data:=parse_response(body.get_string_from_utf8())
 	if data.is_empty():
-		failed.emit("Local LLM returned invalid JSON; embedded model continues.")
+		fail_soft("Local LLM returned invalid JSON; embedded model continues.")
 		return
 	deliver(data)

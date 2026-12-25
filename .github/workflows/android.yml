@@ -80,6 +80,23 @@ jobs:
           set -o pipefail
           godot --headless --path . --script tests/smoke.gd -- --test 2>&1 | tee /tmp/testing.log
           ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/testing.log
+      - name: Run navigation, survival, LLM recovery and save regressions
+        run: |
+          set -o pipefail
+          godot --headless --path . --script tests/regression.gd -- --test 2>&1 | tee /tmp/regression.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/regression.log
+      - name: Simulate 30 days at 60 steps per second
+        run: |
+          pids=()
+          for seed in 1 2 3; do
+            XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/longrun.gd -- --test --seed=$seed > "/tmp/longrun-$seed.log" 2>&1 &
+            pids+=($!)
+          done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          cat /tmp/longrun-*.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/longrun-*.log
+          test "$failed" = 0
       - name: Verify loopback protocol
         run: |
           python3 tests/mock_llm.py > /tmp/llm-mock.log 2>&1 &

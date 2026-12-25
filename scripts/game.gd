@@ -54,6 +54,9 @@ var joystick_visual: Control
 var rng:=RandomNumberGenerator.new()
 var font: Font=ThemeDB.fallback_font
 var debug_no_save:=false
+var save_path:=SAVE_PATH
+var save_blocked:=false
+var load_notice:=""
 
 func _ready() -> void:
 	debug_no_save=OS.get_cmdline_user_args().has("--test")
@@ -80,7 +83,7 @@ func _ready() -> void:
 	if not debug_no_save: load_game()
 	camera.position=player
 	camera.reset_smoothing()
-	flash("Find the three Crown Shards. Speak to villagers, then challenge Blackspire.")
+	flash("Find the three Crown Shards. Speak to villagers, then challenge Blackspire." if load_notice.is_empty() else load_notice)
 	update_hud()
 
 func make_enemies() -> void:
@@ -117,7 +120,7 @@ func _physics_process(delta: float) -> void:
 		update_enemies(delta)
 		sim.advance(delta,enemies,terrain)
 		online_timer+=delta
-		if llm.enabled and online_timer>18 and not llm.busy:
+		if llm.enabled and online_timer>18 and not llm.busy and not llm.cooling_down():
 			online_timer=0
 			for i in sim.npcs.size():
 				var n: Dictionary=sim.npcs[llm_cursor]
@@ -349,7 +352,7 @@ func ask_npc() -> void:
 	var line: String=sim.player_visit(n,msg)
 	info_text.text=npc_details(n,line)
 	if llm.enabled:
-		if llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos),msg):
+		if llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos),msg,true):
 			flash("Local LLM thinking…")
 		else: flash("Local model busy; embedded reply shown.")
 	else: flash("Embedded model uses world state, not free-text understanding.")
@@ -368,12 +371,12 @@ func llm_answer(id: int,a: String,line: String) -> void:
 	flash(n.name+" replied using local LLM.")
 
 func llm_fail(reason: String) -> void:
-	llm.enabled=false
 	update_llm_button()
-	flash(reason)
+	# Announce once; repeated background retries stay quiet unless the player is waiting on one.
+	if not llm.enabled or llm.failure_streak<=1 or modal=="dialogue": flash(reason)
 
 func toggle_llm() -> void:
-	llm.enabled=not llm.enabled
+	llm.set_enabled(not llm.enabled)
 	update_llm_button()
 	flash(("On-device native LLM enabled." if llm.native_supported else "Local endpoint 127.0.0.1:8080 enabled.") if llm.enabled else "Embedded model active.")
 
@@ -445,23 +448,72 @@ func save_game(show_message: bool=true) -> bool:
 	for e in enemies:
 		if e.hp<=0: dead.append(e.id)
 	var state={"version":1,"player":[player.x,player.y],"hp":hp,"gold":gold,"potions":potions,"provisions":provisions,"relics":relics,"dead":dead,"victory":victory,"sim":sim.serialize()}
-	var file:=FileAccess.open(SAVE_PATH+".tmp",FileAccess.WRITE)
+	if save_blocked:
+		if show_message: flash("Not saved: an unreadable older save could not be moved aside.")
+		return false
+	var file:=FileAccess.open(save_path+".tmp",FileAccess.WRITE)
 	if not file:
 		if show_message: flash("Could not save.")
 		return false
 	file.store_string(JSON.stringify(state))
+	file.flush()
+	var write_error:=file.get_error()
 	file.close()
-	var err:=DirAccess.rename_absolute(SAVE_PATH+".tmp",SAVE_PATH)
-	if show_message: flash("Journey saved." if err==OK else "Could not replace save.")
-	return err==OK
+	if write_error!=OK:
+		DirAccess.remove_absolute(save_path+".tmp")
+		if show_message: flash("Could not save; check free storage.")
+		return false
+	if not replace_save(save_path+".tmp",save_path):
+		# Shown for autosaves too: progress is not being kept.
+		flash("Could not save. Your previous save was kept.")
+		return false
+	if show_message: flash("Journey saved.")
+	return true
 
+# Swaps in a new save and keeps the old one as .bak. If either step fails, the old save stays in place.
+# load_game() falls back to .bak, so stopping between the renames is safe too.
+func replace_save(new_path: String,path: String) -> bool:
+	var had_save:=FileAccess.file_exists(path)
+	if had_save and DirAccess.rename_absolute(path,path+".bak")!=OK:
+		DirAccess.remove_absolute(new_path)
+		return false
+	if DirAccess.rename_absolute(new_path,path)==OK: return true
+	if had_save: DirAccess.rename_absolute(path+".bak",path)
+	DirAccess.remove_absolute(new_path)
+	return false
+
+# Loads the save, or the backup if the save is damaged or missing.
+# Damaged files are moved aside, never overwritten.
 func load_game() -> bool:
-	if not FileAccess.file_exists(SAVE_PATH): return false
-	var f:=FileAccess.open(SAVE_PATH,FileAccess.READ)
-	if not f: return false
-	var state=JSON.parse_string(f.get_as_text())
-	if not state is Dictionary or int(state.get("version",0))!=1: return false
+	load_notice=""
+	for path in [save_path,save_path+".bak"]:
+		if not FileAccess.file_exists(path): continue
+		if apply_save(read_save(path)):
+			if path!=save_path: load_notice="Your last save was damaged or missing. Restored the backup."
+			return true
+		if not set_aside(path): save_blocked=true
+		load_notice="Your save could not be read. A copy was kept; this is a new journey."
+	return false
+
+func read_save(path: String) -> Dictionary:
+	var json:=JSON.new()
+	if json.parse(FileAccess.get_file_as_string(path))!=OK or not json.data is Dictionary: return {}
+	return json.data
+
+func set_aside(path: String) -> bool:
+	var index:=1
+	while FileAccess.file_exists("%s.unreadable-%d" % [path,index]): index+=1
+	return DirAccess.rename_absolute(path,"%s.unreadable-%d" % [path,index])==OK
+
+# Validates everything before changing any state.
+func apply_save(state: Dictionary) -> bool:
+	for key in ["version","hp","gold","potions","provisions"]:
+		if state.has(key) and not Simulation.is_number(state[key]): return false
+	if int(state.get("version",0))!=1: return false
 	if not state.get("player") is Array or state.player.size()!=2 or not state.get("sim") is Dictionary: return false
+	if not state.get("relics",[]) is Array or not state.get("dead",[]) is Array or not state.get("victory",false) is bool: return false
+	for value in state.player+state.get("relics",[])+state.get("dead",[]):
+		if not Simulation.is_number(value): return false
 	if not sim.restore(state.sim): return false
 	var p:=Vector2(float(state.player[0]),float(state.player[1]))
 	if terrain.passable(p): player=p
@@ -474,7 +526,7 @@ func load_game() -> bool:
 		if int(r) in [0,1,2] and not relics.has(int(r)): relics.append(int(r))
 	for id in state.get("dead",[]):
 		if int(id)>=0 and int(id)<enemies.size(): enemies[int(id)].hp=0
-	victory=bool(state.get("victory",false))
+	victory=state.get("victory",false)
 	return true
 
 func _notification(what: int) -> void:
