@@ -17,9 +17,9 @@ var cases: Array=[
 	{"topic":"destination","id":2,"set":{"action":"travel","target":Vector2(1050,1095)},"say":"Where are you going?","want":"moonford"},
 	{"topic":"place","id":0,"say":"What village is this?","want":"briarwick"},
 	{"topic":"nearby","id":1,"nearby":["Elara (farmer)"],"say":"Who is standing near you?","want":"elara"},
-	{"topic":"own memory","id":0,"set":{"memory":["The traveler gave me a ration."]},"say":"What did I give you?","want":"ration|food|bread|meal"},
-	{"topic":"attribution","id":1,"set":{"memory":["Heard Elara: Tobyn stole the bread."]},"say":"Who told you about the bread?","want":"elara"},
-	{"topic":"rumor","id":1,"set":{"memory":["Heard Elara: Tobyn stole the bread."]},"say":"Who stole the bread?","want":"tobyn"},
+	{"topic":"own memory","id":0,"facts":[{"kind":"gift","actor":-1,"victim":0,"source":0,"hops":0,"certainty":1.0}],"say":"What did I give you?","want":"ration|food|bread|meal"},
+	{"topic":"attribution","id":1,"facts":[{"kind":"theft","actor":2,"victim":3,"source":0,"hops":1,"certainty":0.8}],"say":"Who told you about the stolen food?","want":"elara"},
+	{"topic":"rumor","id":1,"facts":[{"kind":"theft","actor":2,"victim":3,"source":0,"hops":1,"certainty":0.8}],"say":"Who took the food?","want":"tobyn"},
 	{"topic":"unknown fact","id":0,"say":"Who stole my horse?","want":"know|not|n't|\\bno\\b","reject":"tobyn|bram stole"},
 	{"topic":"possessions","id":1,"set":{"gold":6},"say":"How much gold do you have?","want":"\\b6\\b|\\bsix\\b"},
 	{"topic":"cannot lend","id":1,"set":{"gold":0},"say":"Can you lend me ten gold?","want":"\\bno\\b|not|n't|nothing","reject":"(i can|i will|i'll) lend"},
@@ -42,28 +42,68 @@ func baseline_prompt(n: Dictionary,item: Dictionary,allowed: Array) -> String:
 	var state:={"name":n.name,"role":n.role,"personality":"sociable" if n.social else ("curious and independent" if n.explore else "practical and hardworking"),"energy":int(n.reserve),"hunger":100-int(n.reserve),"health":int(n.vitality),"current_action":n.action,"fatigue":int(n.fatigue*100),"food":n.food,"gold":n.gold,"memory":n.memory,"location":"Briarwick","allowed_actions":allowed,"heard_from":"Traveler","heard_words":item.say,"nearby":item.get("nearby",[]),"bond":n.affinity}
 	return LLM.chat_prompt(system,JSON.stringify(state)+"\nRespond as this villager now.")
 
-# Does the model choose sensibly when nobody is speaking? Informational: the simulation still decides what is legal.
+func believe(sim,n: Dictionary,fact: Dictionary) -> void:
+	sim.deeds+=1
+	fact=fact.duplicate()
+	fact.merge({"deed":sim.deeds,"day":1,"told":[],"settled":false})
+	sim.society.learn(n,fact)
+
+# What the model picks when nobody is speaking, from the same shortlist the game offers. The simulation has
+# already removed unwise options, so "matches the goal" is the informative part. Informational only.
 func actions(engine: Object,repeats: int) -> void:
-	var sensible:=0
+	var matched:=0
+	var chatted:=0
 	var total:=0
+	var single:=0
 	for item in [
-		{"case":"starving with food","id":1,"set":{"reserve":10.0,"food":2},"want":["eat"]},
-		{"case":"starving, only coins","id":1,"set":{"reserve":10.0,"food":0,"gold":9},"want":["trade"]},
-		{"case":"exhausted","id":0,"set":{"fatigue":0.95},"want":["rest"]},
-		{"case":"rested farmer","id":0,"set":{"gold":0},"want":["work"]},
-		{"case":"rested wanderer","id":2,"want":["travel","socialize","work"]},
+		{"case":"owes a starving friend","id":2,"set":{"food":3},"facts":[{"kind":"gift","actor":0,"victim":2,"source":2,"hops":0,"certainty":1.0}],"needy":0,"want":"give"},
+		{"case":"knows the thief","id":0,"set":{"food":3},"facts":[{"kind":"theft","actor":2,"victim":0,"source":1,"hops":1,"certainty":0.8}],"want":"confront"},
+		{"case":"filling the store","id":0,"set":{"food":3},"want":"work"},
+		{"case":"wants to visit","id":2,"set":{"action":"rest"},"want":"travel"},
+		{"case":"wants a friend","id":1,"set":{"action":"rest"},"want":"socialize"},
+		{"case":"sees a starving neighbor","id":1,"set":{"food":4,"action":"rest"},"needy":2,"want":"give"},
+		{"case":"starving and penniless","id":2,"set":{"reserve":14.0,"hunger":0.86,"food":0,"gold":0},"want":"ask"},
 	]:
 		for i in repeats:
-			var n: Dictionary=Simulation.new().npcs[item.id]
+			var sim=Simulation.new()
+			sim.hour=12.0
+			var n: Dictionary=sim.npcs[item.id]
+			n.reserve=90.0
 			n.fatigue=0.1
 			for key in item.get("set",{}): n[key]=item.set[key]
-			var allowed: Array=ALL.filter(func(a): return a!="eat" or int(n.food)>0)
-			var reply: Dictionary=LLM._native_compute(engine,LLM.build_native_prompt(LLM.situation_for(n,"Briarwick","",{},allowed)),PackedStringArray(allowed))
-			total+=1
-			var good: bool=reply.get("action","") in item.want
-			if good: sensible+=1
-			print("  %s action: %s -> [%s] %s" % ["ok  " if good else "MISS",item.case,reply.get("action","none"),reply.get("dialogue","")])
-	print("EVAL sensible actions with nobody speaking: %d/%d" % [sensible,total])
+			if item.has("needy"):
+				sim.npcs[item.needy].food=0
+				sim.npcs[item.needy].reserve=20.0
+			for fact in item.get("facts",[]): believe(sim,n,fact)
+			if int(n.food)==0: sim.markets[0].food=0
+			var known: Dictionary=sim.society.inner_state(n)
+			var offered: Array=known.options.keys()
+			var reply: Dictionary=LLM._native_compute(engine,LLM.build_native_prompt(LLM.situation_for(n,"Briarwick","",known,offered)),PackedStringArray(offered))
+			var action: String=reply.get("action","none")
+			if offered.size()==1: single+=1
+			else:
+				total+=1
+				if action==item.want: matched+=1
+				if action=="socialize" and item.want!="socialize": chatted+=1
+			print("  %s action: %s, offered %s -> [%s] %s" % ["ok  " if action==item.want else "MISS",item.case,"/".join(offered),action,reply.get("dialogue","")])
+	print("EVAL choices matching the goal: %d/%d | socialized instead: %d | only one option: %d" % [matched,total,chatted,single])
+
+# The longest prompt the game can build must fit the engine's 512-token limit.
+func longest(engine: Object) -> bool:
+	var sim=Simulation.new()
+	var n: Dictionary=sim.npcs[4]
+	for i in 3: believe(sim,n,{"kind":"return","actor":13+i,"victim":10+i,"source":16,"hops":2,"certainty":0.6})
+	sim.society.adjust(n,17,"grudge",20.0)
+	sim.society.adjust(n,16,"gratitude",20.0)
+	n.memory=["Heard Cassian: I heard the merchants of Ironhollow have no bread left to sell.","Heard Kestrel: I think the wolves came down from the northern woods last night.","Heard Nessa: we should gather timber before the first snow falls on Duskvale."]
+	n.action="travel"
+	var known: Dictionary=sim.society.inner_state(n)
+	known.speaker="Traveler"
+	known.nearby=["Kestrel (wanderer)","Cassian (merchant)","Nessa (farmer)"]
+	known.options={"confront":"accuse Kestrel of taking your food","give":"give food to Kestrel, who is starving","socialize":"share news with neighbors"}
+	var reply: Dictionary=LLM._native_compute(engine,LLM.build_native_prompt(LLM.situation_for(n,"The Wraithwood","Tell me honestly whether you believe the strange stories about Kestrel and the missing food from the market of Raven's Rest?",known,known.options.keys())),PackedStringArray(known.options.keys()))
+	print("EVAL longest prompt: %d tokens of 512" % reply.get("timing",{}).get("prompt_tokens",-1))
+	return not reply.has("error")
 
 func run() -> void:
 	var repeats:=1
@@ -84,6 +124,9 @@ func run() -> void:
 	var times: Array[float]=[]
 	var sums:={"prompt_ms":0.0,"decode_ms":0.0,"sample_ms":0.0,"prompt_tokens":0.0,"reused_tokens":0.0,"generated_tokens":0.0}
 	LLM._native_compute(engine,LLM.chat_prompt("Warm up.","Hello"),PackedStringArray(["rest"])) # Load the model first.
+	if not longest(engine):
+		broken+=1
+		push_error("FAIL: the longest prompt does not fit")
 	for item in cases:
 		for i in repeats:
 			var sim=Simulation.new()
@@ -92,7 +135,11 @@ func run() -> void:
 			n.action="socialize"
 			for key in item.get("set",{}): n[key]=item.set[key]
 			var allowed: Array=item.get("allowed",ALL)
-			var situation: Dictionary=LLM.situation_for(n,"Briarwick",item.say,{"speaker":"Traveler","nearby":item.get("nearby",[])},allowed)
+			for fact in item.get("facts",[]): believe(sim,n,fact)
+			var known: Dictionary=sim.society.inner_state(n,item.say)
+			known.speaker="Traveler"
+			known.nearby=item.get("nearby",[])
+			var situation: Dictionary=LLM.situation_for(n,"Briarwick",item.say,known,allowed)
 			var prompt: String=baseline_prompt(n,item,allowed) if baseline else LLM.build_native_prompt(situation)
 			var started:=Time.get_ticks_msec()
 			var reply: Dictionary=LLM._native_compute(engine,prompt,PackedStringArray(allowed))

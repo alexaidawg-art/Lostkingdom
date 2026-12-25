@@ -19,14 +19,34 @@ The design goal is an original open-world social RPG where the player is a parti
 - Relationships affect food aid, prices and social goals; meaningful trade-offs and persistent consequences.
 - Distinguish intentional starvation or real scarcity from unreachable navigation.
 
-## v0.4: Economy and inhabitants
+## v0.5: Autonomous villager cognition
+How a decision is made, in `scripts/society.gd` and `Simulation.decide()`:
+1. **Hard limits** (`mind.allowed`): danger, exhaustion, night, and hunger that can be fixed at once leave no choice.
+2. **Goals:** each villager keeps a goal from occupation and personality until it is met (store food, save coins, visit a village, befriend someone). Pressing ones come first: survive, find a thief, confront them, repay a kindness.
+3. **Scored options:** feasible actions are scored from needs, resources, goal, personality and relationships. The embedded model's habit is a small bonus.
+4. **LLM choice:** Qwen3 is offered at most three options within 0.2 of the best score, with reasons. Below 25 energy it is not consulted. Its words never create a belief, a feeling or an item.
+
+- **Relationships:** friendship, trust, gratitude, fear and grudges for each person, the Traveler included.
+- **Beliefs:** who did what to whom, who said so, how many mouths it passed through, and how certain it is. A victim who was asleep does not know the thief; an old grudge can make the wrong suspect. Close friends of a thief keep quiet.
+- **Exchanges:** ask, buy from a neighbor, give, repay, steal, return. One function moves items; none are created.
+- **Saves:** still version 1. Older saves load, and damaged beliefs, feelings or goals are rejected.
+
+`tests/stolen_bread.gd` sets only starting conditions (blight, a starving wanderer, neighbors with a little food) and reports what happens over 24 runs.
+
+Known limits:
+- In ordinary 30-day runs, and even in the scarcity test, food is plentiful enough that theft has not occurred. Work still creates coins and goods from nothing. A rebalance belongs with the economy milestone.
+- Villagers do not lie. False rumors come only from mistaken suspicion.
+- The Traveler cannot steal yet, and trust does not change market prices.
+- There are no guards or punishments beyond accusation, refusal and avoidance.
+
+## Later: Economy and inhabitants
 - Finite production chains and owner-operated stalls; wheat/bread/tool loops, real prices, supply and demand; spoilage.
 - Jobs, schedules and freely chosen goals. Guard, baker, farmer, trader and wanderer as roles, not invulnerable scripts.
 - Threats, bandits and monsters use the same needs, inventory, conversation, perception and bounded actions.
 - Investigations and guards; combat, surrender, flight, negotiation and remembered consequences.
 - Corpse persistence, looting and burial. Improve terrain rendering and phone performance before expanding populations.
 
-## v0.5+: Generations, social world and sandbox
+## Later: Generations, social world and sandbox
 - Family, friendships, courtship and marriages among adults, births, aging, individually named children, growth, skills and inheritance.
 - Food and housing constrain population; jobs and goals can pass to successors. Observe intergenerational consequences.
 - Emergent tasks built from overheard problems and world-state events.

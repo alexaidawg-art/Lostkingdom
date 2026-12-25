@@ -2,6 +2,7 @@ extends RefCounted
 const Realm = preload("res://scripts/realm.gd")
 const Mind = preload("res://scripts/mind.gd")
 const Speech = preload("res://scripts/speech.gd")
+const Society = preload("res://scripts/society.gd")
 var speech=Speech.new()
 var speech_terrain
 var mind = Mind.new()
@@ -18,6 +19,15 @@ var total_actions := 0
 var llm_proposals: Dictionary = {}
 var llm_actions := 0
 var blight_village := -1
+var society=Society.new(self)
+var deeds := 0 # Numbers each remembered event.
+# Errands to another person, by NPC id. Not saved; the villager simply decides again.
+var intents: Dictionary = {}
+# Every ration and coin that enters or leaves the world, so tests can check that none appear from nowhere.
+var ledger := {"food_made":0,"food_eaten":0,"food_spoiled":0,"gold_made":0}
+# Recent social events in plain words, for tests and debugging. Villagers never read it.
+var chronicle: Array[String] = []
+var noted := 0
 # Temporary waypoints around buildings, by NPC id. Not saved; rebuilt on demand.
 var detours: Dictionary = {}
 const NAMES := ["Elara","Bram","Tobyn","Mira","Cassian","Nim","Orin","Vale","Iona","Rowan","Lark","Fen","Sable","Wren","Pip","Nessa","Aster","Kestrel"]
@@ -31,12 +41,23 @@ func _init() -> void:
 		for j in 3:
 			var p: Vector2=Realm.VILLAGES[i].pos+Vector2.from_angle(j*TAU/3)*45
 			var id := i*3+j
-			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
+			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
 	record("The six settlements wake beneath Aurel Crown.")
 
 func record(line: String) -> void:
 	journal.push_front("D%d %02d:00  %s" % [day,int(hour),line])
 	if journal.size()>40: journal.pop_back()
+
+func note(line: String) -> void:
+	chronicle.append("D%d %02d:%02d %s" % [day,int(hour),int(fmod(hour,1.0)*60),line])
+	noted+=1
+	if chronicle.size()>400: chronicle.pop_front()
+
+func total(item: String) -> int:
+	var sum:=0
+	for n in npcs: sum+=int(n[item])
+	for m in markets: sum+=int(m[item])
+	return sum
 
 func remember(n: Dictionary, event: String) -> void:
 	# A repeat refreshes the existing memory instead of crowding out others.
@@ -100,10 +121,13 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 		record("A new day begins.")
 		# Spoilage and an occasional localized blight put pressure on the finite food market.
 		for market in markets:
-			market.food=maxi(0,int(market.food)-1)
+			if market.food>0:
+				market.food-=1
+				ledger.food_spoiled+=1
 		blight_village=-1
 		if day%3==0:
 			blight_village=(int(day/3)-1)%markets.size()
+			ledger.food_spoiled+=int(markets[blight_village].food)
 			markets[blight_village].food=0
 			record("Crop blight emptied the market at "+Realm.VILLAGES[blight_village].name+".")
 	for n in npcs:
@@ -147,7 +171,28 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 			n.target=destination
 			n.action=old_action
 		return
+	if not danger and errand(n): return
 	decide(n,danger)
+
+# Finishes, or keeps pursuing, something this villager set out to do to another person.
+func errand(n: Dictionary) -> bool:
+	var intent: Dictionary=intents.get(int(n.id),{})
+	intents.erase(int(n.id))
+	if intent.is_empty(): return false
+	var other: Dictionary=npcs[intent.who]
+	if not other.alive or other.village!=n.village or intent.tries>2: return false
+	approach(n,intent.verb,intent.who,intent.tries+1)
+	return true
+
+func approach(n: Dictionary,verb: String,who: int,tries: int=0) -> void:
+	var other: Dictionary=npcs[who]
+	if n.pos.distance_to(other.pos)<=Society.REACH:
+		n.target=n.pos
+		society.act(n,verb,other)
+		return
+	intents[int(n.id)]={"verb":verb,"who":who,"tries":tries}
+	n.action=verb
+	n.target=other.pos+(n.pos-other.pos).normalized()*18
 
 # One step toward the target, going round buildings in the way.
 func walk(n: Dictionary, step: float, terrain) -> Vector2:
@@ -187,31 +232,36 @@ func metabolize(n: Dictionary) -> void:
 func donate(n: Dictionary) -> bool:
 	if not n.alive: return false
 	n.food+=1
+	ledger.food_made+=1
 	n.affinity=mini(30,n.affinity+3)
+	society.witness("gift",Society.TRAVELER,int(n.id))
 	remember(n,"The traveler gave me a ration.")
 	record("The traveler gave food to "+n.name+".")
 	return true
 
 func decide(n: Dictionary,danger: bool) -> void:
 	if not n.alive: return
-	var allowed: Array=mind.allowed(context(n,danger))
-	var a: String=mind.choose(context(n,danger))
+	var options: Array=society.candidates(n,danger)
+	var choice: Dictionary=options[0]
 	var proposal: Dictionary=llm_proposals.get(int(n.id),{})
 	llm_proposals.erase(int(n.id))
 	# A starving villager ignores the LLM: chatting while penniless and hungry could kill them.
-	if not proposal.is_empty() and int(proposal.expires)>=turn and allowed.has(proposal.action) and n.reserve>=25:
-		a=proposal.action
-		llm_actions+=1
-	# A starving non-farmer can seek a stocked nearby market when the home market is empty.
-	if not danger and n.reserve<25 and n.food==0 and n.role!="farmer" and markets[n.village].food<=0:
-		var refuge:=food_refuge(n)
-		if refuge>=0 and mind.allowed(context(n,danger)).has("travel"): a="travel"
-	apply(n,a,danger)
+	if not proposal.is_empty() and int(proposal.expires)>=turn and n.reserve>=Society.STARVING:
+		for option in options:
+			if option.verb!=proposal.action: continue
+			choice=option
+			llm_actions+=1
+			break
+	if Society.VERBS.has(choice.verb): approach(n,choice.verb,choice.who)
+	else: apply(n,choice.verb,danger)
 
 func propose_llm(id: int, action: String) -> bool:
-	if id<0 or id>=npcs.size() or not npcs[id].alive or not mind.allowed(context(npcs[id])).has(action): return false
-	llm_proposals[id]={"action":action,"expires":turn+npcs.size()*2}
-	return true
+	if id<0 or id>=npcs.size() or not npcs[id].alive: return false
+	for option in society.candidates(npcs[id]):
+		if option.verb==action:
+			llm_proposals[id]={"action":action,"expires":turn+npcs.size()*2}
+			return true
+	return false
 
 func food_refuge(n: Dictionary) -> int:
 	var selected:=-1
@@ -239,13 +289,19 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 		"work":
 			n.target=center+Vector2(48,48)
 			n.gold+=1
+			ledger.gold_made+=1
 			n.goods+=1
 			if n.role=="farmer" and village!=blight_village:
-				n.food+=1
-				market.food=mini(market.food+2,40)
+				# A farmer keeps a dozen rations at most; the rest of the harvest goes to market.
+				var kept: int=1 if n.food<12 else 0
+				var sent: int=mini(3-kept,maxi(0,40-int(market.food)))
+				n.food+=kept
+				market.food+=sent
+				ledger.food_made+=kept+sent
 		"eat":
 			if n.food<=0: return false
 			n.food-=1
+			ledger.food_eaten+=1
 			n.reserve=minf(100,float(n.reserve)+47.0)
 			n.hunger=1.0-n.reserve/100.0
 			n.vitality=minf(100,float(n.vitality)+8.0)
@@ -269,7 +325,7 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 			var best: Dictionary={}
 			var d:=INF
 			for other in npcs:
-				if other.alive and other.id!=n.id and other.village==village and n.pos.distance_to(other.pos)<d:
+				if other.alive and other.id!=n.id and other.village==village and society.opinion(n,int(other.id))>-5.0 and n.pos.distance_to(other.pos)<d:
 					d=n.pos.distance_to(other.pos)
 					best=other
 			if not best.is_empty():
@@ -280,7 +336,10 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 				if speech.hearable(n.pos,best.pos,"talk",speech_terrain):
 					n.relations[key]=mini(20,int(n.relations.get(key,0))+1)
 					# Sharing news is an actual local event, not a remote memory write.
-					if not speech.peek(int(n.id)).is_empty() and speech.peek(int(n.id)).depth<Speech.MAX_DEPTH:
+					var news: Dictionary=society.gossip(n)
+					if not news.is_empty():
+						society.tell(n,npc_speak(n,society.spoken(n,news),"talk",0,true),news)
+					elif not speech.peek(int(n.id)).is_empty() and speech.peek(int(n.id)).depth<Speech.MAX_DEPTH:
 						var heard: Dictionary=speech.peek(int(n.id))
 						if heard.speaker!=best.id and heard.speaker!=n.id:
 							var relayed: Dictionary=npc_speak(n,"I heard "+str(heard.name)+": "+str(heard.text),"talk",int(heard.depth)+1)
@@ -290,6 +349,7 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 					remember(n,"Spoke near "+best.name+".")
 		"travel":
 			var next: int=(village+1+rng.randi_range(0,4))%Realm.VILLAGES.size()
+			if n.goal.get("kind","")=="explore" and int(n.goal.who)!=village: next=int(n.goal.who)
 			if n.reserve<25 and n.food==0:
 				var refuge:=food_refuge(n)
 				if refuge>=0: next=refuge
@@ -312,8 +372,10 @@ func serialize() -> Dictionary:
 		var row := n.duplicate(true)
 		row.pos=[n.pos.x,n.pos.y]
 		row.target=[n.target.x,n.target.y]
+		# Errands are not saved, and older versions do not know these actions.
+		if Society.VERBS.has(row.action): row.action="socialize"
 		rows.append(row)
-	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village}
+	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village,"deeds":deeds}
 
 static func is_number(value) -> bool:
 	return value is int or (value is float and is_finite(value))
@@ -327,6 +389,7 @@ func restore(data: Dictionary) -> bool:
 		if not raw is Dictionary or not raw.get("pos") is Array or not raw.get("target") is Array or raw.pos.size()!=2 or raw.target.size()!=2: return false
 		if not is_number(raw.pos[0]) or not is_number(raw.pos[1]) or not is_number(raw.target[0]) or not is_number(raw.target[1]): return false
 		var n: Dictionary=raw.duplicate(true)
+		Society.migrate(n)
 		for key in npcs[0].keys():
 			if not n.has(key): return false
 			if key in ["pos","target"]: continue
@@ -341,6 +404,7 @@ func restore(data: Dictionary) -> bool:
 		for other in n.relations:
 			if not is_number(n.relations[other]): return false
 			n.relations[other]=int(n.relations[other])
+		if not Society.valid(n,npcs.size(),int(data.get("deeds",0)) if is_number(data.get("deeds",0)) else -1): return false
 		if not Color.html_is_valid(n.color): return false
 		if not Mind.ACTIONS.has(n.action) and (n.alive or n.action!="deceased"): return false
 		n.pos=Vector2(float(raw.pos[0]),float(raw.pos[1]))
@@ -357,11 +421,12 @@ func restore(data: Dictionary) -> bool:
 		new_markets.append(m)
 	var entries=data.get("journal",[])
 	if not entries is Array: return false
-	for key in ["day","hour","turn","total_actions","blight_village"]:
+	for key in ["day","hour","turn","total_actions","blight_village","deeds"]:
 		if data.has(key) and not is_number(data[key]): return false
 	npcs=rows
 	markets=new_markets
 	detours.clear()
+	intents.clear()
 	llm_proposals.clear()
 	speech.clear()
 	journal.clear()
@@ -371,4 +436,5 @@ func restore(data: Dictionary) -> bool:
 	turn=int(data.get("turn",0))
 	total_actions=int(data.get("total_actions",0))
 	blight_village=int(data.get("blight_village",-1))
+	deeds=int(data.get("deeds",0))
 	return true

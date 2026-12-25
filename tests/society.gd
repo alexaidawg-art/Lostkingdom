@@ -1,0 +1,249 @@
+extends SceneTree
+## Goals, relationships, sourced memories, exchanges and saves.
+const Simulation=preload("res://scripts/simulation.gd")
+const Society=preload("res://scripts/society.gd")
+const LocalLLM=preload("res://scripts/local_llm.gd")
+const Terrain=preload("res://scripts/terrain.gd")
+var passed:=0
+var failed:=0
+var terrain
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(value: bool,description: String) -> void:
+	if value:
+		passed+=1
+		print("PASS: ",description)
+	else:
+		failed+=1
+		push_error("FAIL: "+description)
+
+# Noon in Briarwick. Elara (0) and Bram (1) stand near Tobyn (2); everyone is fed and rested.
+func village():
+	var sim=Simulation.new()
+	sim.speech_terrain=terrain
+	sim.hour=12.0
+	for id in 3:
+		var n: Dictionary=sim.npcs[id]
+		n.pos=Vector2(450,600)+Vector2(id*25,0)
+		n.target=n.pos
+		n.fatigue=0.0
+		n.reserve=90.0
+		n.action="work"
+	return sim
+
+func starve(n: Dictionary) -> void:
+	n.food=0
+	n.gold=0
+	n.goods=0
+	n.reserve=8.0
+	n.hunger=0.92
+
+func offer(sim,id: int,verb: String) -> Dictionary:
+	for option in sim.society.candidates(sim.npcs[id]):
+		if option.verb==verb: return option
+	return {}
+
+func run() -> void:
+	terrain=Terrain.new()
+	root.add_child(terrain)
+	await process_frame
+	goals()
+	exchanges()
+	theft()
+	rumors()
+	kindness()
+	choices()
+	saves()
+	print("RESULT: ",passed," passed / ",failed," failed")
+	terrain.queue_free()
+	await process_frame
+	quit(0 if failed==0 else 1)
+
+func goals() -> void:
+	var sim=village()
+	var elara: Dictionary=sim.npcs[0]
+	var goal: Dictionary=sim.society.current_goal(elara)
+	check(goal.kind=="store" and sim.society.current_goal(sim.npcs[1]).kind=="befriend" and sim.society.current_goal(sim.npcs[2]).kind=="explore","goals follow occupation and personality")
+	sim.turn+=50
+	check(sim.society.current_goal(elara)==goal and elara.goal==goal,"a goal persists between decisions")
+	elara.food=0
+	elara.reserve=30.0
+	check(sim.society.current_goal(elara).kind=="survive" and elara.goal==goal,"hunger comes first without forgetting the goal")
+	elara.reserve=90.0
+	elara.food=8
+	check(sim.society.current_goal(elara).kind!="store" and elara.memory[0].begins_with("Reached a goal"),"a goal that is met is remembered and replaced")
+
+func exchanges() -> void:
+	var sim=village()
+	var elara: Dictionary=sim.npcs[0]
+	var tobyn: Dictionary=sim.npcs[2]
+	starve(tobyn)
+	sim.markets[0].food=0
+	elara.food=5
+	var food: int=sim.total("food")
+	tobyn.gold=3
+	var gold: int=sim.total("gold")
+	sim.society.act(tobyn,"ask",elara)
+	check(tobyn.food==1 and tobyn.gold==0 and elara.food==4 and elara.gold==8 and sim.total("gold")==gold,"asking a neighbor buys food for coins when there are coins")
+	tobyn.food=0
+	elara.food=5
+	elara.bonds.clear()
+	food=sim.total("food")
+	gold=sim.total("gold")
+	sim.society.act(tobyn,"ask",elara)
+	check(tobyn.food==0 and elara.food==5 and tobyn.facts[0].kind=="refusal" and Society.feel(tobyn,0,"grudge")>0,"a stranger can be refused, and resents it")
+	check(sim.society.refused_today(tobyn,0) and offer(sim,2,"ask").get("who",-9)!=0,"nobody asks the same person again that day")
+	elara.relations["2"]=10
+	tobyn.facts.clear()
+	sim.society.act(tobyn,"ask",elara)
+	check(tobyn.food==1 and elara.food==4 and Society.feel(tobyn,0,"gratitude")>=5,"a friend is given food, and is grateful")
+	check(sim.total("food")==food and sim.total("gold")==gold,"exchanges conserve food and coins")
+	check(not Society.transfer(tobyn,elara,"food",2) and not Society.transfer(tobyn,elara,"food",0) and tobyn.food==1,"nobody can give what they do not have")
+	tobyn.alive=false
+	check(not Society.transfer(elara,tobyn,"food",1),"the dead cannot trade")
+
+func theft() -> void:
+	var sim=village()
+	var elara: Dictionary=sim.npcs[0]
+	var bram: Dictionary=sim.npcs[1]
+	var tobyn: Dictionary=sim.npcs[2]
+	check(offer(sim,2,"steal").is_empty(),"a comfortable villager never considers theft")
+	starve(tobyn)
+	sim.markets[0].food=0
+	check(not offer(sim,2,"steal").is_empty(),"a starving, penniless villager does")
+	var food: int=sim.total("food")
+	# Elara sleeps; Bram is awake and watching.
+	elara.action="rest"
+	sim.society.act(tobyn,"steal",elara)
+	check(tobyn.food==1 and elara.food==1 and sim.total("food")==food,"stolen food moves from one pocket to another")
+	check(elara.facts[0].actor==Society.UNKNOWN and bram.facts[0].actor==2,"a sleeping victim knows only that food is missing; the witness knows who")
+	check(sim.npcs[3].facts.is_empty() and sim.npcs[17].facts.is_empty(),"nobody elsewhere knows")
+	check(not "Tobyn" in sim.journal[0],"the journal does not name an unseen thief")
+	elara.action="work"
+	check(sim.society.current_goal(elara).kind=="find_thief","the victim wants to know who did it")
+	sim.apply(bram,"socialize")
+	check(elara.facts[0].actor==2 and elara.facts[0].source==1 and elara.facts[0].hops==1,"the witness tells the victim, who remembers who said so")
+	check(sim.society.current_goal(elara).kind=="confront" and Society.feel(elara,2,"grudge")>=5,"the victim now holds a grudge and wants to confront the thief")
+	check("Bram told you" in sim.society.inner_state(elara).facts[0],"the prompt names the source")
+	tobyn.food=3
+	sim.society.act(elara,"confront",tobyn)
+	check(elara.food==2 and tobyn.food==2 and sim.total("food")==food+2,"a thief with food to spare gives it back")
+	check(sim.society.current_goal(elara).kind!="confront" and Society.feel(elara,2,"grudge")<5,"a settled matter is not pursued again")
+	# Wrong suspicion.
+	sim=village()
+	Society.adjust(sim.npcs[0],1,"grudge",6)
+	starve(sim.npcs[2])
+	for id in [0,1]: sim.npcs[id].action="rest"
+	sim.society.act(sim.npcs[2],"steal",sim.npcs[0])
+	check(sim.npcs[0].facts[0].actor==1 and sim.npcs[0].facts[0].certainty<0.5 and sim.society.current_goal(sim.npcs[0]).kind!="confront","an old grudge makes the wrong suspect, without proof enough to accuse")
+
+func rumors() -> void:
+	var sim=village()
+	var fact:={"deed":1,"kind":"theft","actor":2,"victim":3,"source":0,"hops":0,"certainty":1.0,"day":1,"told":[],"settled":false}
+	sim.deeds=1
+	sim.society.learn(sim.npcs[0],fact.duplicate(true))
+	Society.adjust(sim.npcs[1],0,"trust",-10)
+	sim.society.tell(sim.npcs[0],{"listeners":[1,2,4]},sim.npcs[0].facts[0])
+	check(is_equal_approx(sim.npcs[4].facts[0].certainty,0.8) and is_equal_approx(sim.npcs[1].facts[0].certainty,0.4),"rumors weaken with each telling, and more from someone mistrusted")
+	check(sim.npcs[2].facts.is_empty(),"hearing yourself accused does not make you believe it")
+	check(not sim.society.learn(sim.npcs[4],sim.npcs[1].facts[0].duplicate(true)),"a weaker account does not replace a stronger one")
+	var trust: float=Society.feel(sim.npcs[4],2,"trust")
+	sim.society.learn(sim.npcs[4],fact.duplicate(true))
+	check(sim.npcs[4].facts.size()==1 and Society.feel(sim.npcs[4],2,"trust")<trust and Society.feel(sim.npcs[4],2,"trust")>=-4.01,"a better account replaces the old one without counting twice")
+	sim.npcs[1].relations["2"]=20
+	sim.npcs[1].facts.clear()
+	sim.npcs[1].bonds.clear()
+	sim.society.learn(sim.npcs[1],fact.duplicate(true))
+	sim.npcs[0].facts[0].told=[]
+	check(sim.society.gossip(sim.npcs[1]).is_empty() and not sim.society.gossip(sim.npcs[0]).is_empty(),"a close friend covers for the thief; others talk")
+	for i in 40:
+		sim.deeds+=1
+		var other: Dictionary=fact.duplicate(true)
+		other.deed=sim.deeds
+		other.kind="refusal"
+		sim.society.learn(sim.npcs[0],other)
+	check(sim.npcs[0].facts.size()==Society.MAX_FACTS and not Society.belief(sim.npcs[0],1).is_empty(),"important memories outlast trivial ones")
+
+func kindness() -> void:
+	var sim=village()
+	var tobyn: Dictionary=sim.npcs[2]
+	tobyn.food=0
+	sim.donate(tobyn)
+	check(Society.feel(tobyn,Society.TRAVELER,"gratitude")>=5 and Society.feel(sim.npcs[0],Society.TRAVELER,"trust")>0,"the Traveler's gift earns gratitude, and trust from those who saw it")
+	# Tobyn carries the story to Moonford.
+	for n in [tobyn,sim.npcs[3]]:
+		n.pos=Vector2(1050,1110)+Vector2(int(n.id)*10,0)
+		n.village=1
+		n.action="work"
+	check(Society.feel(sim.npcs[3],Society.TRAVELER,"trust")==0,"another village has not heard yet")
+	sim.apply(tobyn,"socialize")
+	check(Society.feel(sim.npcs[3],Society.TRAVELER,"trust")>0 and "Tobyn told you" in sim.society.inner_state(sim.npcs[3]).facts[0],"news of kindness reaches another village by word of mouth")
+	sim=village()
+	starve(sim.npcs[2])
+	sim.npcs[0].food=6
+	sim.npcs[0].relations["2"]=10
+	sim.society.act(sim.npcs[2],"ask",sim.npcs[0])
+	starve(sim.npcs[0])
+	var debtor: Dictionary=sim.npcs[2]
+	debtor.reserve=90.0
+	debtor.hunger=0.1
+	debtor.food=3
+	var option:=offer(sim,2,"give")
+	check(sim.society.current_goal(debtor).kind=="repay" and option.who==0 and sim.society.candidates(debtor)[0].verb=="give","a debt of kindness is repaid when the tables turn")
+	sim.society.act(debtor,"give",sim.npcs[0])
+	check(sim.npcs[0].food==1 and sim.society.current_goal(debtor).kind!="repay" and sim.society.current_goal(sim.npcs[0]).kind!="repay","repaying a debt settles it instead of starting another")
+
+func choices() -> void:
+	var sim=village()
+	var tobyn: Dictionary=sim.npcs[2]
+	starve(tobyn)
+	sim.markets[0].food=0
+	var offered: Dictionary=sim.society.shortlist(tobyn)
+	check(offered.size()==1 and not offered.has("socialize"),"a starving villager is offered only survival (%s)" % ", ".join(offered.keys()))
+	var bad: Array=[]
+	for reserve in [30.0,44.0,60.0,95.0]:
+		for food in [0,2,9]:
+			for id in 3:
+				var n: Dictionary=sim.npcs[id]
+				n.reserve=reserve
+				n.hunger=1.0-reserve/100.0
+				n.food=food
+				var list: Dictionary=sim.society.shortlist(n)
+				if list.is_empty() or list.size()>3 or (food==0 and reserve<45 and list.has("socialize")): bad.append([id,reserve,food,list])
+				for verb in list:
+					if not sim.propose_llm(id,verb): bad.append([verb,"not accepted"])
+	check(bad.is_empty(),"the LLM is offered one to three feasible options, never small talk over hunger "+str(bad))
+	check(not sim.propose_llm(1,"steal") and not sim.propose_llm(1,"fly"),"infeasible proposals are refused")
+	var prompt: String=LocalLLM.build_native_prompt(LocalLLM.situation_for(tobyn,"Briarwick","Hello",sim.society.inner_state(tobyn),offered.keys()))
+	check("Your goal is to" in prompt and prompt.length()<2600,"the prompt states the goal and stays short (%d characters)" % prompt.length())
+
+func saves() -> void:
+	var sim=village()
+	starve(sim.npcs[2])
+	sim.society.act(sim.npcs[2],"steal",sim.npcs[0])
+	sim.society.current_goal(sim.npcs[1])
+	var text:=JSON.stringify(sim.serialize())
+	var copy=Simulation.new()
+	check(copy.restore(JSON.parse_string(text)) and copy.npcs[0].facts==sim.npcs[0].facts and copy.npcs[1].goal==sim.npcs[1].goal and Society.feel(copy.npcs[0],2,"grudge")==Society.feel(sim.npcs[0],2,"grudge") and copy.deeds==sim.deeds,"beliefs, feelings and goals survive a save")
+	check(JSON.parse_string(text).npcs[2].action=="socialize","saves use only actions older versions know")
+	var old: Dictionary=JSON.parse_string(text)
+	old.erase("deeds")
+	for n in old.npcs:
+		for key in ["bonds","facts","goal"]: n.erase(key)
+	old.npcs[0].relations={"1":7}
+	copy=Simulation.new()
+	check(copy.restore(old) and copy.npcs[0].facts.is_empty() and Society.friendship(copy.npcs[0],1)==7,"a save from before v0.5 loads and keeps its friendships")
+	for i in 60: copy.advance(0.65,[],terrain)
+	check(copy.total_actions>sim.total_actions,"and the world carries on")
+	var accepted: Array=[]
+	for edit in [["bonds",{"1":4}],["bonds",{"1":{"trust":"high"}}],["bonds",{"99":{"trust":1}}],["bonds",{"x":{"trust":1}}],["bonds",{"1":{"envy":1}}],["facts",[7]],["facts",[{"kind":"theft"}]],["facts",{}],["goal",{"kind":"rule"}],["goal",{"kind":"befriend","who":99,"amount":1,"day":1}],["goal",{"kind":"explore","who":-2,"amount":0,"day":1}]]:
+		var data: Dictionary=JSON.parse_string(text)
+		data.npcs[0][edit[0]]=edit[1]
+		if Simulation.new().restore(data): accepted.append(edit)
+	for change in [["actor",99],["victim",-1],["source",50],["deed",999],["certainty","sure"],["told",["Bram"]],["settled",0]]:
+		var data: Dictionary=JSON.parse_string(text)
+		data.npcs[0].facts[0][change[0]]=change[1]
+		if Simulation.new().restore(data): accepted.append(change)
+	check(accepted.is_empty(),"damaged beliefs, feelings and goals are rejected "+str(accepted))

@@ -51,9 +51,17 @@ jobs:
           unzip -q /tmp/templates.tpz -d "$RUNNER_TEMP/godot-templates"
           mkdir -p "$XDG_DATA_HOME/godot/export_templates"
           mv "$RUNNER_TEMP/godot-templates/templates" "$XDG_DATA_HOME/godot/export_templates/${GODOT_VERSION}.stable"
-      - name: Configure SDK and ephemeral debug signing key
+      # Android only updates an app in place, keeping its saves, if the signing key is the same.
+      # Without the DEBUG_KEYSTORE_BASE64 repository secret, each build gets a new key.
+      - name: Configure SDK and debug signing key
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           mkdir -p "$XDG_CONFIG_HOME/godot" "$HOME/.android"
+          if [[ -n "$DEBUG_KEYSTORE_BASE64" ]]; then
+            mkdir -p "$HOME/.android"
+            base64 --decode <<< "$DEBUG_KEYSTORE_BASE64" > "$HOME/.android/debug.keystore"
+          fi
           if [[ ! -f "$HOME/.android/debug.keystore" ]]; then
             keytool -genkeypair -noprompt -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
@@ -90,6 +98,17 @@ jobs:
           set -o pipefail
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/speech.gd -- --test 2>&1 | tee /tmp/speech.log
           ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/speech.log
+      - name: Test goals, relationships, memories and exchanges
+        run: |
+          set -o pipefail
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/society.gd -- --test 2>&1 | tee /tmp/society.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/society.log
+      - name: Run the stolen-bread benchmark
+        run: |
+          set -o pipefail
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/stolen_bread.gd -- --test 2>&1 | tee /tmp/bread.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/bread.log
+          { echo '```'; grep -E '^(BREAD|  D)' /tmp/bread.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Simulate 30 days at 60 steps per second
         run: |
           pids=()
@@ -97,8 +116,10 @@ jobs:
             XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/longrun.gd -- --test --seed=$seed > "/tmp/longrun-$seed.log" 2>&1 &
             pids+=($!)
           done
-          XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/longrun.gd -- --test --seed=1 --socialize-every=18 > /tmp/longrun-llm.log 2>&1 &
-          pids+=($!)
+          for mode in "--socialize-every=18" "--choose-every=18" "--choose-every=18 --scarce=1"; do
+            XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/longrun.gd -- --test --seed=1 $mode > "/tmp/longrun-llm-${mode//[^a-z]/}.log" 2>&1 &
+            pids+=($!)
+          done
           failed=0
           for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
           cat /tmp/longrun-*.log
