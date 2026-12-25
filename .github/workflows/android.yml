@@ -137,7 +137,7 @@ jobs:
           set -o pipefail
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/native_llm.gd -- --test 2>&1 | tee /tmp/native-llm.log
           ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/native-llm.log
-      - name: Ask the real model 22 villager questions and let it choose actions
+      - name: Ask the real model 23 villager questions and let it choose actions
         run: |
           set -o pipefail
           godot --headless --path . --script tests/dialogue_eval.gd -- --test --repeats=2 2>&1 | tee /tmp/dialogue.log

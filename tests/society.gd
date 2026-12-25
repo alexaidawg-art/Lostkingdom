@@ -75,6 +75,12 @@ func goals() -> void:
 	elara.food=8
 	check(sim.society.current_goal(elara).kind!="store" and elara.memory[0].begins_with("Reached a goal"),"a goal that is met is remembered and replaced")
 
+	sim=village()
+	var bram: Dictionary=sim.npcs[1]
+	check(sim.society.inner_state(bram,"Can you lend me gold?").goal=="" and sim.society.inner_state(bram,"What do you want?").goal!="" and sim.society.inner_state(bram).goal!="","long-term goals come up in conversation only when asked about")
+	starve(bram)
+	check(sim.society.inner_state(bram,"Can you lend me gold?").goal!="","pressing needs always come up")
+
 func exchanges() -> void:
 	var sim=village()
 	var elara: Dictionary=sim.npcs[0]

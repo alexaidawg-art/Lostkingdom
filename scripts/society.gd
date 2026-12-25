@@ -401,7 +401,11 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 	ranked.sort_custom(func(a,b): return relevance.call(a)>relevance.call(b))
 	var facts: Array=[]
 	for fact in ranked.slice(0,3): facts.append(recalled(n,fact))
-	return {"goal":goal_text(n,current_goal(n)),"facts":facts,"people":attitudes(n),"options":shortlist(n)}
+	var goal:=current_goal(n)
+	# Qwen3 answers unrelated questions with its goal, so in conversation a long-term one is mentioned
+	# only if asked about. Hunger, debts and grievances always are.
+	var private: bool=not mentioned.is_empty() and GOALS.has(goal.kind) and RegEx.create_from_string("(?i)\\b(goals?|plans?|planning|hopes?|hoping|dreams?|wish|want|going|doing|today|tomorrow)\\b").search(mentioned)==null
+	return {"goal":"" if private else goal_text(n,goal),"facts":facts,"people":attitudes(n),"options":shortlist(n)}
 
 func attitudes(n: Dictionary) -> Array:
 	var lines: Array=[]
