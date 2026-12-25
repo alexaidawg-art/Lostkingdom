@@ -35,10 +35,11 @@ func hearable(origin: Vector2, listener: Vector2, volume: String, terrain=null) 
 		radius*=terrain.speech_factor(origin,listener)
 	return distance<=radius
 
-func publish(speaker: int, name: String, origin: Vector2, text: String, volume: String, npcs: Array, terrain=null, depth: int=0) -> Dictionary:
+func publish(speaker: int, name: String, origin: Vector2, text: String, volume: String, npcs: Array, terrain=null, depth: int=0, reply: bool=false) -> Dictionary:
 	var line:=clean(text)
 	if line.is_empty() or depth>MAX_DEPTH or not RADII.has(volume): return {}
-	if speaker>=0 and float(cooldown.get(speaker,0.0))>time: return {}
+	# The cooldown limits chatter. It must not swallow an answer someone is waiting for.
+	if speaker>=0 and not reply and float(cooldown.get(speaker,0.0))>time: return {}
 	sequence+=1
 	var event:={"id":sequence,"speaker":speaker,"name":name,"origin":origin,"text":line,"volume":volume,"expires":time+BUBBLE_SECONDS,"heard_until":time+HEARD_SECONDS,"depth":depth,"listeners":[]}
 	for n in npcs:

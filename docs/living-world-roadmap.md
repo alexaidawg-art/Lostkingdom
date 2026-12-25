@@ -6,6 +6,8 @@ The design goal is an original open-world social RPG where the player is a parti
 - A shared speech-event bus, 2/6/12 tile ranges, wall and tree attenuation, three-game-second bubbles, and a twelve-word budget.
 - Only actual listeners receive attributed memories; no remote delivery. NPC relays and model replies are local, with bounded conversation depth, cooldown and expiring inboxes.
 - Player speaks through exactly the same bus. Player questions are prioritized after any active request, not executed concurrently. Critical needs may suppress a response.
+- Every player question gets an answer or a stated reason: replies ignore the chatter cooldown, up to four questions queue, and a stock reply covers model failures.
+- Stock small talk is heard but not remembered. When memory is full, routine events are forgotten first and gifts from the player last.
 - Twenty recent memories survive saves. Raw generated replies are not fed back as the speaker's own memories. Inference prompt includes personality derived from existing preferences, needs, location, nearby people and the heard words; it no longer includes a fixed sample answer.
 - LLM continues to propose allowed simulation actions. The simulation validates them, and one normal decision consumes one proposal. Source-only mode uses deterministic fallback speech.
 - Follow-up: verified fact/rumor provenance and uncertainty, richer long-term memory, relationship-specific responses, persistent history, gestures and event types, social choice/ignoring/lying, complete NPC-to-NPC dialogue queues. No fabricated global facts. Player dialogue may still be generic; the real model must be evaluated on device.

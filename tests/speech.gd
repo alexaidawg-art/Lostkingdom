@@ -15,6 +15,97 @@ func check(ok: bool,label: String) -> void:
 		push_error("FAIL: "+label)
 class ThickWall:
 	func speech_factor(_a: Vector2,_b: Vector2) -> float: return 0.5
+# Every question the player asks must get an answer, or a stated reason why not.
+func replies(game) -> void:
+	var sim=game.sim
+	var n: Dictionary=sim.npcs[1]
+	for other in sim.npcs:
+		if other.id!=1: other.pos=Vector2(3000,100)
+	game.close_modal()
+	game.player=n.pos+Vector2(30,0)
+	n.reserve=90.0
+	var ask:=func(text: String):
+		game.open_speech()
+		game.chat_input.text=text
+		game.ask_npc()
+	var fresh:=func():
+		sim.speech.tick(60)
+		sim.speech.clear()
+		game.player_requests.clear()
+	# As if the model had just started on this question.
+	var thinking:=func():
+		fresh.call()
+		game.active_speech=sim.speak(-1,"Traveler",game.player,"What do you sell").duplicate()
+		game.llm.pending_id=1
+	var answered:=func() -> bool: return sim.speech.bubbles.has(1)
+	fresh.call()
+	sim.npc_speak(n,"A fair trade.")
+	var before: int=sim.speech.sequence
+	ask.call("What do you sell")
+	check(sim.speech.sequence==before+2,"a villager who just spoke still answers (model off)")
+	thinking.call()
+	sim.speech.tick(6)
+	sim.npc_speak(n,"A fair trade.")
+	game.llm_answer(1,"work","I sell bread.")
+	check(sim.speech.bubbles[1].text=="I sell bread.","a villager who just spoke still gives the model's answer")
+	thinking.call()
+	sim.speech.tick(90)
+	game.llm_answer(1,"work","I sell cloth.")
+	check(answered.call() and sim.speech.bubbles[1].text=="I sell cloth.","a slow answer still arrives")
+	game.llm.set_enabled(true)
+	thinking.call()
+	game.llm.fail_soft("test")
+	check(answered.call(),"a failed model reply falls back to a simple answer")
+	thinking.call()
+	game.llm.fail_hard("test")
+	check(answered.call(),"an unusable model falls back to a simple answer")
+	game.llm.set_enabled(true)
+	thinking.call()
+	game.toggle_llm()
+	check(answered.call(),"switching the model off mid-question still gives an answer")
+	fresh.call()
+	game.active_speech={}
+	sim.speech.publish(0,"Elara",n.pos,"Hello","talk",sim.npcs)
+	game.llm.set_enabled(true)
+	game.active_speech=sim.speech.peek(1).duplicate()
+	game.llm.fail_soft("test")
+	check(not answered.call(),"failed background chatter stays quiet")
+	fresh.call()
+	game.llm.set_enabled(true)
+	game.llm.busy=true
+	for text in ["one","two","three"]: ask.call(text)
+	check(game.player_requests.map(func(r): return r.event.text)==["one","two","three"],"questions asked while the model is busy queue in order")
+	ask.call("four")
+	ask.call("five")
+	check(game.player_requests.size()==game.MAX_PLAYER_REQUESTS and answered.call(),"when the queue is full the oldest question gets a simple answer")
+	game.llm.busy=false
+	game.llm.set_enabled(false)
+	before=sim.speech.sequence
+	for i in 4: game.dispatch_player_request()
+	check(game.player_requests.is_empty() and sim.speech.sequence==before+4,"every queued question is answered")
+	fresh.call()
+	n.reserve=10.0
+	game.simple_reply(n,sim.speak(-1,"Traveler",game.player,"Hello"))
+	check(not answered.call() and "urgent" in game.notice.text,"a villager in need does not answer, and the player is told")
+	n.reserve=90.0
+
+func memories(terrain) -> void:
+	var gift:="The traveler gave me a ration."
+	for id in [0,1,2]:
+		var sim=Simulation.new()
+		sim.speech_terrain=terrain
+		var n: Dictionary=sim.npcs[id]
+		sim.donate(n)
+		while sim.day<=3: sim.advance(1.0/20,[],terrain)
+		check(n.memory.has(gift) and Simulation.salient(n.memory,3)[0]==gift,n.name+" still remembers a gift after three days of small talk")
+	var full=Simulation.new()
+	var m: Dictionary=full.npcs[0]
+	full.donate(m)
+	for i in 60: full.remember(m,"Heard Bram: rumor %d" % i)
+	check(m.memory.size()==20 and m.memory.has(gift) and m.memory[0]=="Heard Bram: rumor 59","new events still enter a full memory, and a gift outlasts them")
+	full.remember(m,"Heard Bram: rumor 59")
+	check(m.memory.count("Heard Bram: rumor 59")==1,"repeated events are stored once")
+
 func run() -> void:
 	var sim=Simulation.new()
 	var origin:=Vector2(100,100)
@@ -66,6 +157,8 @@ func run() -> void:
 	var rect: Rect2=game.terrain.obstacles[0]
 	var center:=rect.get_center()
 	check(game.terrain.speech_factor(center-Vector2(50,0),center+Vector2(50,0))<1.0,"real building blocks some sound")
+	replies(game)
+	memories(game.terrain)
 	print("RESULT: ",passed," passed / ",failed," failed")
 	game.queue_free()
 	await process_frame

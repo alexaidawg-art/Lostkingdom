@@ -13,7 +13,9 @@ var llm
 var llm_cursor := 0
 var speech_volume: String="talk"
 var speech_volume_button: Button
-var player_request: Dictionary={}
+# Player questions waiting for the shared model, oldest first.
+const MAX_PLAYER_REQUESTS:=4
+var player_requests: Array[Dictionary]=[]
 var active_speech: Dictionary={}
 var player:=Realm.SPAWN
 var camera: Camera2D
@@ -127,7 +129,7 @@ func _physics_process(delta: float) -> void:
 		sim.advance(delta,enemies,terrain)
 		online_timer+=delta
 		dispatch_player_request()
-		if player_request.is_empty() and llm.enabled and online_timer>18 and not llm.busy and not llm.cooling_down():
+		if player_requests.is_empty() and llm.enabled and online_timer>18 and not llm.busy and not llm.cooling_down():
 			online_timer=0
 			background_thought()
 		autosave+=delta
@@ -388,7 +390,11 @@ func ask_npc() -> void:
 		flash("They heard you, but are attending to urgent needs.")
 		return
 	sim.npcs[listener].affinity=mini(30,int(sim.npcs[listener].affinity)+1)
-	player_request={"id":listener,"event":event}
+	player_requests.append({"id":listener,"event":event})
+	# On a slow phone, answer the oldest question simply rather than dropping it.
+	if player_requests.size()>MAX_PLAYER_REQUESTS:
+		var oldest: Dictionary=player_requests.pop_front()
+		simple_reply(sim.npcs[oldest.id],oldest.event)
 	dispatch_player_request()
 
 func perception(n: Dictionary,event: Dictionary) -> Dictionary:
@@ -400,6 +406,7 @@ func perception(n: Dictionary,event: Dictionary) -> Dictionary:
 	return {"speaker":event.get("name",""),"nearby":nearby}
 
 func start_thought(n: Dictionary,event: Dictionary,urgent: bool=false) -> bool:
+	active_speech={}
 	if not event.is_empty() and event.depth>=Speech.MAX_DEPTH: return false
 	var heard: String=event.get("text","")
 	if not llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos),heard,urgent,perception(n,event)): return false
@@ -408,18 +415,34 @@ func start_thought(n: Dictionary,event: Dictionary,urgent: bool=false) -> bool:
 	return true
 
 func dispatch_player_request() -> void:
-	if player_request.is_empty() or llm.busy: return
-	var item:=player_request
-	player_request={}
+	if player_requests.is_empty() or llm.busy: return
+	var item: Dictionary=player_requests.pop_front()
 	var n: Dictionary=sim.npcs[item.id]
 	var event: Dictionary=item.event
-	if not n.alive or n.reserve<24 or n.action=="shelter" or event.heard_until<=sim.speech.time: return
+	if unable_to_reply(n): return
 	if llm.enabled and start_thought(n,event,true):
 		flash(n.name+" is thinking…")
 		return
-	# Fast offline fallback still uses the same local speech system.
-	sim.npc_speak(n,sim.mind.speak(sim.context(n),n.action),"talk",int(event.depth)+1)
+	simple_reply(n,event)
+
+# Says why, so the player is not left waiting for an answer that will never come.
+func unable_to_reply(n: Dictionary) -> bool:
+	if n.alive and n.reserve>=24 and n.action!="shelter": return false
+	flash(n.name+(" has more urgent needs right now." if n.alive else " can no longer answer."))
+	return true
+
+# Stock reply for when the model is off or fails. Uses the same local speech system.
+func simple_reply(n: Dictionary,event: Dictionary) -> void:
 	sim.speech.consume(int(n.id),int(event.id))
+	if unable_to_reply(n): return
+	announce(n,sim.npc_speak(n,sim.mind.speak(sim.context(n),n.action),"talk",int(event.depth)+1,true,true),true)
+
+func announce(n: Dictionary,spoken: Dictionary,to_player: bool) -> void:
+	if spoken.is_empty(): return
+	if sim.speech.hearable(n.pos,player,"talk",terrain):
+		if selected_npc==int(n.id) and modal=="dialogue": info_text.text=npc_details(n,spoken.text)
+		flash(n.name+" replied nearby.")
+	elif to_player: flash(n.name+" answered, but is out of earshot.")
 
 func background_thought() -> void:
 	# Heard speech has priority over idle thoughts; a rotating scan gives villagers fair access.
@@ -449,21 +472,29 @@ func llm_answer(id: int,a: String,line: String) -> void:
 		if e.hp>0 and n.pos.distance_to(e.pos)<145: danger=true
 	if not danger: sim.propose_llm(id,a)
 	# A delayed answer is spoken where the NPC actually is; never inject it into a distant player panel.
-	if danger or n.reserve<24: return
+	var to_player: bool=event.get("speaker",0)==-1
+	if danger or n.reserve<24:
+		if to_player: flash(n.name+" has more urgent needs right now.")
+		return
 	var depth: int=0 if event.is_empty() else int(event.depth)+1
-	if not event.is_empty() and float(event.heard_until)<=sim.speech.time: return
-	var spoken: Dictionary=sim.npc_speak(n,line,"talk",depth)
-	if not spoken.is_empty() and sim.speech.hearable(n.pos,player,"talk",terrain):
-		if selected_npc==id and modal=="dialogue": info_text.text=npc_details(n,spoken.text)
-		flash(n.name+" replied nearby.")
+	# Villagers drop stale small talk, but the player gets an answer however slow the phone is.
+	if not event.is_empty() and not to_player and float(event.heard_until)<=sim.speech.time: return
+	announce(n,sim.npc_speak(n,line,"talk",depth,false,to_player),to_player)
 
 func llm_fail(reason: String) -> void:
-	active_speech={}
 	update_llm_button()
 	if not llm.enabled or llm.failure_streak<=1 or modal=="dialogue": flash(reason)
+	answer_pending_player()
+
+# The model will not answer the question in progress, so give the simple reply instead.
+func answer_pending_player() -> void:
+	var event:=active_speech
+	active_speech={}
+	if event.get("speaker",0)==-1 and llm.pending_id>=0 and llm.pending_id<sim.npcs.size(): simple_reply(sim.npcs[llm.pending_id],event)
 
 func toggle_llm() -> void:
 	llm.set_enabled(not llm.enabled)
+	if not llm.enabled: answer_pending_player()
 	update_llm_button()
 	flash(("On-device native LLM enabled." if llm.native_supported else "Local endpoint 127.0.0.1:8080 enabled.") if llm.enabled else "Embedded model active.")
 
