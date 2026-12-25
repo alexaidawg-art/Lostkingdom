@@ -97,6 +97,8 @@ jobs:
             XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/longrun.gd -- --test --seed=$seed > "/tmp/longrun-$seed.log" 2>&1 &
             pids+=($!)
           done
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/longrun.gd -- --test --seed=1 --socialize-every=18 > /tmp/longrun-llm.log 2>&1 &
+          pids+=($!)
           failed=0
           for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
           cat /tmp/longrun-*.log

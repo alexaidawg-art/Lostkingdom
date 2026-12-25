@@ -168,9 +168,6 @@ static func question_echo(heard: String, reply: String) -> bool:
 
 # Worker only uses files and the native RefCounted object, never the active scene tree.
 static func _model_file() -> String:
-	# Models from earlier versions are never used again.
-	for file in DirAccess.get_files_at("user://"):
-		if file.ends_with(".gguf") and file!=MODEL: DirAccess.remove_absolute(ProjectSettings.globalize_path("user://"+file))
 	var cached: String="user://"+MODEL
 	if FileAccess.file_exists(cached) and FileAccess.get_sha256(cached)==MODEL_HASH:
 		return ProjectSettings.globalize_path(cached)

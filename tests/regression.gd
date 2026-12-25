@@ -26,13 +26,23 @@ func run() -> void:
 	game.set_physics_process(false)
 	navigation(game.terrain)
 	starvation(game.terrain)
+	starving_proposal()
 	llm_failures(game)
 	combat(game)
+	model_files()
 	saves(game)
 	print("RESULT: ",passed," passed / ",failed," failed")
 	game.queue_free()
 	await process_frame
 	quit(0 if failed==0 else 1)
+
+# Preparing the model must never delete a file it does not own.
+func model_files() -> void:
+	const OTHER:="user://custom-model.gguf"
+	write(OTHER,"someone else's model")
+	LocalLLM._model_file()
+	check(FileAccess.get_file_as_string(OTHER)=="someone else's model","other model files are left alone")
+	DirAccess.remove_absolute(OTHER)
 
 func combat(game) -> void:
 	game.make_enemies()
@@ -129,6 +139,23 @@ func starvation(terrain) -> void:
 		p.food=0; p.gold=0; p.goods=0
 		poor.advance(.65,[],terrain)
 	check(not p.alive,"a villager with no food, gold or goods still starves beside a stocked market")
+
+# Penniless, starving and unable to buy: the LLM's favourite choice must not replace earning food.
+func starving_proposal() -> void:
+	var sim=Simulation.new()
+	var n: Dictionary=sim.npcs[0]
+	sim.hour=12.0
+	for reserve in [10.0,20.0,80.0]:
+		n.reserve=reserve
+		n.hunger=1.0-reserve/100.0
+		n.fatigue=0.0
+		n.food=0
+		n.gold=0
+		n.goods=0
+		var proposed: bool=sim.propose_llm(0,"socialize")
+		sim.decide(n,false)
+		if reserve>=25: check(proposed and n.action=="socialize","a comfortable villager may follow the LLM")
+		else: check(proposed and n.action=="work","a starving farmer works for food despite the LLM (%s, energy %d)" % [n.action,reserve])
 
 func llm_failures(game) -> void:
 	var llm=game.llm
