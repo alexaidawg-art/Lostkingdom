@@ -15,6 +15,8 @@ var total_actions := 0
 var llm_proposals: Dictionary = {}
 var llm_actions := 0
 var blight_village := -1
+# Temporary waypoints around buildings, by NPC id. Not saved; rebuilt on demand.
+var detours: Dictionary = {}
 const NAMES := ["Elara","Bram","Tobyn","Mira","Cassian","Nim","Orin","Vale","Iona","Rowan","Lark","Fen","Sable","Wren","Pip","Nessa","Aster","Kestrel"]
 const ROLES := ["farmer","merchant","wanderer"]
 const COLORS := ["d6ac65","729fbd","b3cf9b","c4869b","b4a5d5","91c4bb"]
@@ -65,16 +67,7 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 		var p: Vector2 = n.pos
 		var target: Vector2 = n.target
 		if p.distance_to(target)>3:
-			var next := p.move_toward(target,delta*65.0)
-			if terrain.passable(next):
-				n.pos=next
-			else:
-				var direction := (target-p).normalized()
-				for a in [0.8,-0.8,1.5,-1.5,2.3,-2.3]:
-					var q: Vector2=p+direction.rotated(a)*delta*65.0
-					if terrain.passable(q):
-						n.pos=q
-						break
+			n.pos=walk(n,delta*65.0,terrain)
 		else:
 			n.village=Realm.nearest_village(p)
 	clock+=delta
@@ -93,7 +86,15 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 		if e.hp>0 and n.pos.distance_to(e.pos)<145:
 			danger=true
 			break
-	if n.pos.distance_to(n.target)>12 and not danger:
+	var gap: float=n.pos.distance_to(n.target)
+	# n.timer holds the gap at this villager's previous turn. No progress since then means
+	# the target is unreachable: abandon it, so nobody starves waiting to arrive.
+	if gap>12 and n.timer>0.0 and gap>=n.timer-1.0:
+		n.target=n.pos
+		n.village=Realm.nearest_village(n.pos)
+		gap=0.0
+	n.timer=gap if gap>12 and not danger else 0.0
+	if gap>12 and not danger:
 		if n.reserve<45 and n.food>0:
 			# Eating on the road is allowed; the traveler retains their destination.
 			var destination: Vector2=n.target
@@ -103,6 +104,22 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 			n.action=old_action
 		return
 	decide(n,danger)
+
+# One step toward the target, going round buildings in the way.
+func walk(n: Dictionary, step: float, terrain) -> Vector2:
+	var p: Vector2=n.pos
+	if not terrain.passable(p): return p.move_toward(terrain.nearest_open(p),step)
+	var route: Dictionary=detours.get(n.id,{})
+	if not route.is_empty() and (route.target!=n.target or p.distance_to(route.point)<1.0):
+		detours.erase(n.id)
+		route={}
+	var next:=p.move_toward(n.target if route.is_empty() else route.point,step)
+	if terrain.passable(next): return next
+	n.target=terrain.nearest_open(n.target)
+	var point: Vector2=terrain.detour(p,n.target)
+	detours[n.id]={"target":n.target,"point":point}
+	next=p.move_toward(point,step)
+	return next if terrain.passable(next) else p
 
 func metabolize(n: Dictionary) -> void:
 	if not n.alive: return
@@ -211,7 +228,9 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 					d=n.pos.distance_to(other.pos)
 					best=other
 			if not best.is_empty():
-				n.target=best.pos+Vector2(18,8)
+				# Stop on the near side. A fixed offset made pairs drift across the village into houses.
+				var side: Vector2=n.pos-best.pos
+				n.target=best.pos+(side.normalized()*18 if side.length()>1 else Vector2(18,8))
 				var key:=str(best.id)
 				n.relations[key]=mini(20,int(n.relations.get(key,0))+1)
 				remember(n,"Shared news with "+best.name+".")
@@ -243,28 +262,49 @@ func serialize() -> Dictionary:
 		rows.append(row)
 	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village}
 
+static func is_number(value) -> bool:
+	return value is int or value is float
+
+# Validates everything before changing any state, so a rejected save leaves the world intact.
 func restore(data: Dictionary) -> bool:
 	if not data.has("npcs") or not data.npcs is Array or data.npcs.size()!=npcs.size(): return false
 	if not data.has("markets") or not data.markets is Array or data.markets.size()!=markets.size(): return false
 	var rows: Array[Dictionary]=[]
 	for raw in data.npcs:
 		if not raw is Dictionary or not raw.get("pos") is Array or not raw.get("target") is Array or raw.pos.size()!=2 or raw.target.size()!=2: return false
+		if not is_number(raw.pos[0]) or not is_number(raw.pos[1]) or not is_number(raw.target[0]) or not is_number(raw.target[1]): return false
 		var n: Dictionary=raw.duplicate(true)
 		for key in npcs[0].keys():
 			if not n.has(key): return false
+			if key in ["pos","target"]: continue
+			var expected=npcs[0][key]
+			if is_number(expected):
+				if not is_number(n[key]): return false
+				# JSON has no integers; restore them so inventories do not read "2.0".
+				if expected is int: n[key]=int(n[key])
+			elif typeof(expected)!=typeof(n[key]): return false
 		n.pos=Vector2(float(raw.pos[0]),float(raw.pos[1]))
 		n.target=Vector2(float(raw.target[0]),float(raw.target[1]))
-		n.id=int(n.id); n.home=int(n.home); n.village=int(n.village)
 		if n.id!=rows.size(): return false
 		if n.home<0 or n.home>=markets.size() or n.village<0 or n.village>=markets.size(): return false
 		rows.append(n)
 	var new_markets: Array[Dictionary]=[]
 	for m in data.markets:
 		if not m is Dictionary or not m.has_all(["food","goods","gold"]): return false
+		for key in ["food","goods","gold"]:
+			if not is_number(m[key]): return false
+			m[key]=int(m[key])
 		new_markets.append(m)
+	var entries=data.get("journal",[])
+	if not entries is Array: return false
+	for key in ["day","hour","turn","total_actions","blight_village"]:
+		if data.has(key) and not is_number(data[key]): return false
 	npcs=rows
 	markets=new_markets
-	journal.assign(data.get("journal",[]))
+	detours.clear()
+	llm_proposals.clear()
+	journal.clear()
+	for entry in entries: journal.append(str(entry))
 	day=int(data.get("day",1))
 	hour=float(data.get("hour",8))
 	turn=int(data.get("turn",0))

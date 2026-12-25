@@ -116,8 +116,9 @@ func run() -> void:
 	game.close_modal()
 	game.hp=1; game.hurt_timer=0; game.damage(9)
 	check(game.hp==100 and game.player==Realm.SPAWN,"player death returns to castle with penalty")
-	var saved_path="user://lost_kingdom_v1.json"
-	# Isolated XDG_DATA_HOME is set by CI; never write a player's real save.
+	# Never write a player's real save.
+	var saved_path="user://smoke_test_save.json"
+	game.save_path=saved_path
 	game.debug_no_save=false
 	check(game.save_game(false),"game writes a save")
 	game.relics=[]; game.gold=999; game.victory=false

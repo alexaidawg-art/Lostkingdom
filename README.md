@@ -24,7 +24,7 @@ An original Android-first top-down RPG and autonomous-village experiment, built 
 
 **Quest:** recover three Crown Shards in Wraithwood, Hollowstone Ruins and Gravefen. This removes Lord Veyr's protection at Blackspire. Defeat him, then keep exploring and witnessing the villagers' lives.
 
-At a village's central well, open the market to buy rations or healing draughts. To aid a hungry resident, speak with them and select **Give ration**. A fallen NPC stays dead in the save.
+At a village's central well, open the market to buy rations or healing draughts. To aid a hungry resident, speak with them and select **Give ration**. A fallen NPC stays dead in the save. The previous save is kept as a backup, and a save that cannot be read is set aside rather than overwritten.
 
 ## The living world
 
@@ -40,7 +40,11 @@ At a village's central well, open the market to buy rations or healing draughts.
 ```sh
 godot --headless --editor --path . --import --quit
 XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/smoke.gd -- --test
+XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/regression.gd -- --test
+XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/longrun.gd -- --test --seed=1
 ```
+
+`regression.gd` covers navigation, legitimate starvation, LLM failure recovery and damaged saves. `longrun.gd` simulates 30 days at 60 steps per second; villagers may die, but not with food in reach or while stuck.
 
 Tests cover the model, constrained action proposals, NPC metabolic death and aid, multi-day simulation, menus, combat quest progression, and save restoration. See [benchmark and design notes](docs/benchmark.md).
 

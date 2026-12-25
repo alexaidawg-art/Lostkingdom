@@ -37,6 +37,66 @@ func passable(p: Vector2) -> bool:
 		if rect.grow(8).has_point(p): return false
 	return true
 
+# Nearest walkable point, for targets that land inside a building.
+func nearest_open(p: Vector2) -> Vector2:
+	var q:=p.clamp(Vector2(26,26),Realm.SIZE-Vector2(26,26))
+	for rect in obstacles:
+		if not rect.grow(8).has_point(q): continue
+		var edge:=rect.grow(10)
+		var exits:=[Vector2(edge.position.x,q.y),Vector2(edge.end.x,q.y),Vector2(q.x,edge.position.y),Vector2(q.x,edge.end.y)]
+		exits.sort_custom(func(a,b): return q.distance_squared_to(a)<q.distance_squared_to(b))
+		for candidate in exits:
+			if passable(candidate): return candidate
+	return q
+
+# Next corner to walk to when a building blocks the straight line. Returns `from` if there is no way round.
+func detour(from: Vector2, to: Vector2) -> Vector2:
+	var blocker:=Rect2()
+	var nearest:=INF
+	for rect in obstacles:
+		if not crosses(from,to,rect.grow(8)): continue
+		var d:=from.distance_squared_to(from.clamp(rect.position,rect.end))
+		if d<nearest:
+			nearest=d
+			blocker=rect
+	if nearest==INF: return from
+	var ring:=blocker.grow(12)
+	var corners: Array[Vector2]=[]
+	for c in [ring.position,Vector2(ring.end.x,ring.position.y),ring.end,Vector2(ring.position.x,ring.end.y)]:
+		if passable(c): corners.append(c)
+	var best:=INF
+	var selected:=from
+	for c in corners:
+		if from.distance_to(c)<1 or crosses(from,c,blocker.grow(8)): continue
+		var cost:=from.distance_to(c)+route_length(c,to,blocker.grow(8),corners,[c])
+		if cost<best:
+			best=cost
+			selected=c
+	return selected
+
+func route_length(from: Vector2, to: Vector2, wall: Rect2, corners: Array[Vector2], used: Array) -> float:
+	if not crosses(from,to,wall): return from.distance_to(to)
+	var best:=INF
+	for c in corners:
+		if used.has(c) or crosses(from,c,wall): continue
+		best=minf(best,from.distance_to(c)+route_length(c,to,wall,corners,used+[c]))
+	return best
+
+# Whether the segment a-b passes through the interior of a rectangle.
+static func crosses(a: Vector2, b: Vector2, rect: Rect2) -> bool:
+	var enter:=0.0
+	var leave:=1.0
+	var d:=b-a
+	for axis in 2:
+		if absf(d[axis])<0.0001:
+			if a[axis]<=rect.position[axis] or a[axis]>=rect.end[axis]: return false
+			continue
+		var t1: float=(rect.position[axis]-a[axis])/d[axis]
+		var t2: float=(rect.end[axis]-a[axis])/d[axis]
+		enter=maxf(enter,minf(t1,t2))
+		leave=minf(leave,maxf(t1,t2))
+	return enter<leave
+
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO,Realm.SIZE),Color("#354e3e"))
 	draw_circle(Vector2(590,1130),410,Color("#293d37"))
