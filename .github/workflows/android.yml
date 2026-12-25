@@ -114,6 +114,15 @@ jobs:
           set -o pipefail
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/native_llm.gd -- --test 2>&1 | tee /tmp/native-llm.log
           ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/native-llm.log
+      - name: Ask the real model 20 villager questions
+        run: |
+          set -o pipefail
+          godot --headless --path . --script tests/dialogue_eval.gd -- --test --repeats=2 2>&1 | tee /tmp/dialogue.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/dialogue.log
+          { echo '```'; grep -E '^(EVAL|  )' /tmp/dialogue.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare with the previous prompt (informational)
+        continue-on-error: true
+        run: godot --headless --path . --script tests/dialogue_eval.gd -- --test --repeats=2 --baseline 2>&1 | grep -E '^(EVAL|  )'
       - name: Export signed debug APK
         run: |
           mkdir -p build

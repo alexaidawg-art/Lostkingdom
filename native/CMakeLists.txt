@@ -19,4 +19,9 @@ set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 add_subdirectory("${GODOT_CPP_DIR}" godot-cpp EXCLUDE_FROM_ALL)
 add_subdirectory("${LLAMA_DIR}" llama-cpp EXCLUDE_FROM_ALL)
 add_library(kingdom_llama SHARED kingdom_llama.cpp)
-target_link_libraries(kingdom_llama PRIVATE godot::cpp llama)
+# ggml's portable kernels are weak symbols that the optimized ones override. A static link keeps the
+# first definition it finds, which silently selects the portable kernels (about 12x slower), so link
+# every object of ggml-cpu. native/build.sh checks the result.
+add_dependencies(kingdom_llama ggml-cpu)
+target_link_libraries(kingdom_llama PRIVATE godot::cpp
+  "-Wl,--whole-archive" "$<TARGET_FILE:ggml-cpu>" "-Wl,--no-whole-archive" llama)

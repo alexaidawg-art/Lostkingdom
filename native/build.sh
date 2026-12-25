@@ -12,6 +12,7 @@ if [[ ! -d "$work/llama.cpp/.git" ]]; then
   git clone --depth 1 --branch b5672 https://github.com/ggml-org/llama.cpp.git "$work/llama.cpp"
 fi
 args=()
+nm=nm
 case "$mode" in
   linux)
     suffix=linux.x86_64
@@ -20,13 +21,26 @@ case "$mode" in
     suffix=android.arm64
     ndk="${ANDROID_NDK_HOME:-$(find "${ANDROID_HOME:?}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)}"
     test -f "$ndk/build/cmake/android.toolchain.cmake"
-    args+=("-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" "-DANDROID_ABI=arm64-v8a" "-DANDROID_PLATFORM=android-24" "-DANDROID_STL=c++_static" "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON" "-DGGML_CPU_ARM_ARCH=armv8-a")
+    args+=("-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" "-DANDROID_ABI=arm64-v8a" "-DANDROID_PLATFORM=android-24" "-DANDROID_STL=c++_static" "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON" "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod")
+    # Phones without the dot-product instructions are detected at run time and keep the embedded model.
+    nm="$(find "$ndk/toolchains/llvm/prebuilt" -name llvm-nm | head -n 1)"
     ;;
   *) echo "Usage: bash native/build.sh linux|android [workdir]" >&2; exit 2;;
 esac
 cmake -S "$root/native" -B "$work/build-$mode" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DGODOT_CPP_DIR=$work/godot-cpp" "-DLLAMA_DIR=$work/llama.cpp" "${args[@]}"
 cmake --build "$work/build-$mode" --target kingdom_llama --parallel "${BUILD_JOBS:-4}"
+# Fail if the portable kernels were linked instead of the optimized ones.
+address() { "$nm" -D "$work/build-$mode/libkingdom_llama.so" | awk -v name="$1" '$3==name {print $1}'; }
+for kernel in ggml_vec_dot_q4_K_q8_K ggml_vec_dot_q6_K_q8_K; do
+  fast="$(address "$kernel")"
+  slow="$(address "${kernel}_generic")"
+  if [[ -z "$fast" || "$fast" == "$slow" ]]; then
+    echo "Optimized $kernel is not linked" >&2
+    exit 1
+  fi
+done
+echo "Optimized CPU kernels linked ($mode)."
 cp "$work/build-$mode/libkingdom_llama.so" "$root/addons/kingdom_llama/libkingdom_llama.$suffix.so"
 cp "$root/native/kingdom_llama.gdextension.in" "$root/addons/kingdom_llama/kingdom_llama.gdextension"
 cp "$work/llama.cpp/LICENSE" "$root/models/llama.cpp-license.txt"

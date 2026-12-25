@@ -55,7 +55,7 @@ func replies(game) -> void:
 	game.llm.set_enabled(true)
 	thinking.call()
 	game.llm.fail_soft("test")
-	check(answered.call(),"a failed model reply falls back to a simple answer")
+	check(answered.call() and "stock phrase" in game.notice.text,"a failed model reply falls back to a simple answer, labelled as one")
 	thinking.call()
 	game.llm.fail_hard("test")
 	check(answered.call(),"an unusable model falls back to a simple answer")

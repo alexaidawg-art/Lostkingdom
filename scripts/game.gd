@@ -435,13 +435,13 @@ func unable_to_reply(n: Dictionary) -> bool:
 func simple_reply(n: Dictionary,event: Dictionary) -> void:
 	sim.speech.consume(int(n.id),int(event.id))
 	if unable_to_reply(n): return
-	announce(n,sim.npc_speak(n,sim.mind.speak(sim.context(n),n.action),"talk",int(event.depth)+1,true,true),true)
+	announce(n,sim.npc_speak(n,sim.mind.speak(sim.context(n),n.action),"talk",int(event.depth)+1,true,true),true," with a stock phrase")
 
-func announce(n: Dictionary,spoken: Dictionary,to_player: bool) -> void:
+func announce(n: Dictionary,spoken: Dictionary,to_player: bool,source: String="") -> void:
 	if spoken.is_empty(): return
 	if sim.speech.hearable(n.pos,player,"talk",terrain):
 		if selected_npc==int(n.id) and modal=="dialogue": info_text.text=npc_details(n,spoken.text)
-		flash(n.name+" replied nearby.")
+		flash(n.name+" replied nearby"+source+".")
 	elif to_player: flash(n.name+" answered, but is out of earshot.")
 
 func background_thought() -> void:
@@ -524,6 +524,8 @@ func show_journal() -> void:
 	var brain: String="Embedded neural model" if sim.mind.ready else "Rule fallback"
 	if llm.enabled and llm.native_supported:
 		brain="%s | %d replies | %d actions | %.1fs last" % [LocalLLM.MODEL_LABEL,llm.generated,sim.llm_actions,llm.last_ms/1000.0]
+		var t: Dictionary=llm.last_timing
+		if not t.is_empty(): brain+=" (read %.1fs, write %.1fs)" % [t.get("prompt_ms",0)/1000.0,(t.get("decode_ms",0)+t.get("sample_ms",0))/1000.0]
 	elif llm.enabled:
 		brain="Loopback GGUF | %d replies" % llm.generated
 	var living:=0
