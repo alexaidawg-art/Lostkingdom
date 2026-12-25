@@ -37,6 +37,22 @@ func passable(p: Vector2) -> bool:
 		if rect.grow(8).has_point(p): return false
 	return true
 
+# Sound is attenuated by walls and dense foliage, not magically transmitted.
+func speech_factor(origin: Vector2, listener: Vector2) -> float:
+	var factor:=1.0
+	for rect in obstacles:
+		if crosses(origin,listener,rect): factor*=0.55
+	var d:=listener-origin
+	if d.length_squared()>0:
+		var foliage:=0
+		for tree in trees:
+			var t:=clampf((tree-origin).dot(d)/d.length_squared(),0.0,1.0)
+			if tree.distance_squared_to(origin+d*t)<14.0*14.0:
+				foliage+=1
+				if foliage>=3: break
+		factor*=pow(0.86,foliage)
+	return maxf(0.12,factor)
+
 # Nearest walkable point, for targets that land inside a building.
 func nearest_open(p: Vector2) -> Vector2:
 	var q:=p.clamp(Vector2(26,26),Realm.SIZE-Vector2(26,26))
