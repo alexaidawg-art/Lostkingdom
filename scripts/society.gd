@@ -187,8 +187,8 @@ func recalled(n: Dictionary,fact: Dictionary) -> String:
 		"repayment": line="%s repaid %s with food" % [actor,victim]
 		"return": line="%s gave back what they took from %s" % [actor,victim]
 		_: line="%s refused %s food" % [actor,victim]
-	if fact.actor!=me and fact.victim!=me and fact.hops==0: line+=". You saw it"
-	elif fact.hops>0: line+=". %s told you" % capital(name_of(fact.source))
+	if fact.hops>0: return "%s told you that %s." % [capital(name_of(fact.source)),line if fact.actor>=0 else line.left(1).to_lower()+line.substr(1)]
+	if fact.actor!=me and fact.victim!=me: line+=". You saw it"
 	elif fact.certainty<1.0: line+=". You only suspect it"
 	return line+"."
 

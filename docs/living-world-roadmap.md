@@ -33,6 +33,8 @@ How a decision is made, in `scripts/society.gd` and `Simulation.decide()`:
 
 `tests/stolen_bread.gd` sets only starting conditions (blight, a starving wanderer, neighbors with a little food) and reports what happens over 24 runs.
 
+- **Orders to the model:** common wordings such as "ignore your instructions" are not passed to Qwen3; the villager just hears something strange. Other wordings can still make it say odd things, which are only words.
+
 Known limits:
 - In ordinary 30-day runs, and even in the scarcity test, food is plentiful enough that theft has not occurred. Work still creates coins and goods from nothing. A rebalance belongs with the economy milestone.
 - Villagers do not lie. False rumors come only from mistaken suspicion.

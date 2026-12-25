@@ -217,7 +217,7 @@ func choices() -> void:
 	check(bad.is_empty(),"the LLM is offered one to three feasible options, never small talk over hunger "+str(bad))
 	check(not sim.propose_llm(1,"steal") and not sim.propose_llm(1,"fly"),"infeasible proposals are refused")
 	var prompt: String=LocalLLM.build_native_prompt(LocalLLM.situation_for(tobyn,"Briarwick","Hello",sim.society.inner_state(tobyn),offered.keys()))
-	check("Your goal is to" in prompt and prompt.length()<2600,"the prompt states the goal and stays short (%d characters)" % prompt.length())
+	check("You hope to %s, but" % sim.society.goal_text(tobyn,sim.society.current_goal(tobyn)) in prompt and prompt.length()<2600,"the prompt states the goal and stays short (%d characters)" % prompt.length())
 
 func saves() -> void:
 	var sim=village()

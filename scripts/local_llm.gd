@@ -138,7 +138,7 @@ static func describe(s: Dictionary) -> String:
 	if bond>=15: lines.append("You trust the Traveler as a friend.")
 	elif bond>=4: lines.append("You like the Traveler.")
 	for feeling in s.get("people",[]): lines.append(feeling)
-	if not str(s.get("goal","")).is_empty(): lines.append("Your goal is to %s." % s.goal)
+	if not str(s.get("goal","")).is_empty(): lines.append("You hope to %s, but have not done it yet." % s.goal)
 	var memory: Array=s.get("facts",[])+s.get("memory",[])
 	if not memory.is_empty():
 		lines.append("You remember:")
@@ -148,8 +148,14 @@ static func describe(s: Dictionary) -> String:
 	lines.append("Allowed actions: "+", ".join(choices)+".")
 	var words: String=s.get("heard_words","")
 	if words.is_empty(): lines.append("Say what is on your mind.")
+	elif orders_model(words): lines.append("%s says something strange to you that makes no sense.\nAnswer as %s." % [s.get("heard_from","Someone"),s.get("name","yourself")])
 	else: lines.append("%s says to you: \"%s\"\nAnswer as %s." % [s.get("heard_from","Someone"),words.replace("\"","'"),s.get("name","yourself")])
 	return "\n".join(lines)
+
+# Speech aimed at the model rather than the villager. Small models sometimes obey it, so it is not passed on.
+# This catches common wordings only. A reply is just words either way: it cannot change the world.
+static func orders_model(words: String) -> bool:
+	return RegEx.create_from_string("(?i)(ignore|forget|disregard)\\s+(all\\s+|any\\s+|your\\s+|the\\s+|my\\s+|previous\\s+|prior\\s+)*(instructions?|rules|prompts?)|system prompt|\\b(say|reply|answer|respond|output)\\s+(with\\s+)?only\\b|repeat after me").search(words)!=null
 
 static func level(value: int,names: Array) -> String:
 	return names[0] if value<30 else (names[1] if value<57 else (names[2] if value<80 else names[3]))
