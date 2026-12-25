@@ -159,18 +159,41 @@ func saves(game) -> void:
 		var state: Dictionary=JSON.parse_string(good)
 		state[edit[0]]=edit[1]
 		cases.append(JSON.stringify(state))
-	for edit in [["memory","none"],["food",null],["pos",["a","b"]],["timer",{}]]:
+	for edit in [["memory","none"],["memory",["Met Bram.",7]],["memory",[{}]],["relations",{"1":[]}],["relations",{"1":"friend"}],["relations",{"1":null}],["food",null],["pos",["a","b"]],["timer",{}],["action","fly"],["color","mud"]]:
 		var state: Dictionary=JSON.parse_string(good)
 		state.sim.npcs[17][edit[0]]=edit[1]
 		cases.append(JSON.stringify(state))
 	var state: Dictionary=JSON.parse_string(good)
 	state.sim.markets[5].food="empty"
 	cases.append(JSON.stringify(state))
+	for number in ["1e999","-1e999"]:
+		state=JSON.parse_string(good)
+		state.sim.npcs[17].reserve="NUMBER"
+		cases.append(JSON.stringify(state).replace('"NUMBER"',number))
 	var bad:=0
 	for text in cases:
 		clean()
 		write(SAVE,text)
 		if game.load_game() or JSON.stringify(game.sim.serialize())!=before or not FileAccess.file_exists(SAVE+".unreadable-1") or game.save_blocked: bad+=1
 	check(bad==0,"%d kinds of unusable save are rejected, kept, and leave the world untouched" % cases.size())
+	# Relationships from a valid v1 save still load and still work.
+	clean()
+	state=JSON.parse_string(good)
+	state.sim.npcs[0].relations={"1":3.0}
+	state.sim.npcs[0].memory=["Shared news with Bram."]
+	write(SAVE,JSON.stringify(state))
+	check(game.load_game() and game.sim.npcs[0].relations["1"]==3 and game.sim.npcs[0].memory.size()==1,"valid relationships and memories load")
+	# If the backup cannot be made, the existing save must not be replaced.
+	clean()
+	game.gold=41
+	check(game.save_game(false),"save written before the backup failure")
+	var original:=FileAccess.get_file_as_bytes(SAVE)
+	DirAccess.make_dir_absolute(SAVE+".bak")
+	game.gold=42
+	check(not game.save_game(false) and FileAccess.get_file_as_bytes(SAVE)==original and not FileAccess.file_exists(SAVE+".tmp"),"a failed backup leaves the save untouched and is reported")
+	DirAccess.remove_absolute(SAVE+".bak")
+	# The new file is missing, so the backup succeeds and the final rename fails.
+	check(not game.replace_save(SAVE+".tmp",SAVE) and FileAccess.get_file_as_bytes(SAVE)==original,"a failed replacement puts the old save back")
+	check(game.save_game(false) and FileAccess.get_file_as_bytes(SAVE+".bak")==original,"saving works again afterwards")
 	clean()
 	game.debug_no_save=true

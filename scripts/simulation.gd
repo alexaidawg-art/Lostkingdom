@@ -263,7 +263,7 @@ func serialize() -> Dictionary:
 	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village}
 
 static func is_number(value) -> bool:
-	return value is int or value is float
+	return value is int or (value is float and is_finite(value))
 
 # Validates everything before changing any state, so a rejected save leaves the world intact.
 func restore(data: Dictionary) -> bool:
@@ -283,6 +283,13 @@ func restore(data: Dictionary) -> bool:
 				# JSON has no integers; restore them so inventories do not read "2.0".
 				if expected is int: n[key]=int(n[key])
 			elif typeof(expected)!=typeof(n[key]): return false
+		for event in n.memory:
+			if not event is String: return false
+		for other in n.relations:
+			if not is_number(n.relations[other]): return false
+			n.relations[other]=int(n.relations[other])
+		if not Color.html_is_valid(n.color): return false
+		if not Mind.ACTIONS.has(n.action) and (n.alive or n.action!="deceased"): return false
 		n.pos=Vector2(float(raw.pos[0]),float(raw.pos[1]))
 		n.target=Vector2(float(raw.target[0]),float(raw.target[1]))
 		if n.id!=rows.size(): return false

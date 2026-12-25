@@ -463,11 +463,24 @@ func save_game(show_message: bool=true) -> bool:
 		DirAccess.remove_absolute(save_path+".tmp")
 		if show_message: flash("Could not save; check free storage.")
 		return false
-	# Keep the previous good save. load_game() falls back to it, even if we stop between the renames.
-	if FileAccess.file_exists(save_path): DirAccess.rename_absolute(save_path,save_path+".bak")
-	var err:=DirAccess.rename_absolute(save_path+".tmp",save_path)
-	if show_message: flash("Journey saved." if err==OK else "Could not replace save.")
-	return err==OK
+	if not replace_save(save_path+".tmp",save_path):
+		# Shown for autosaves too: progress is not being kept.
+		flash("Could not save. Your previous save was kept.")
+		return false
+	if show_message: flash("Journey saved.")
+	return true
+
+# Swaps in a new save and keeps the old one as .bak. If either step fails, the old save stays in place.
+# load_game() falls back to .bak, so stopping between the renames is safe too.
+func replace_save(new_path: String,path: String) -> bool:
+	var had_save:=FileAccess.file_exists(path)
+	if had_save and DirAccess.rename_absolute(path,path+".bak")!=OK:
+		DirAccess.remove_absolute(new_path)
+		return false
+	if DirAccess.rename_absolute(new_path,path)==OK: return true
+	if had_save: DirAccess.rename_absolute(path+".bak",path)
+	DirAccess.remove_absolute(new_path)
+	return false
 
 # Loads the save, or the backup if the save is damaged or missing.
 # Damaged files are moved aside, never overwritten.
