@@ -7,6 +7,7 @@
 #include <llama.h>
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -79,6 +80,22 @@ protected:
         ClassDB::bind_method(D_METHOD("is_supported"), &KingdomLlama::is_supported);
         ClassDB::bind_method(D_METHOD("last_timing"), &KingdomLlama::last_timing);
     }
+    // At the word limit the grammar forbids a space, so the model would run words together.
+    // True when the last word is finished, meaning the model wants anything but more letters.
+    bool wants_to_end_word(const llama_vocab *vocab, int n_vocab) const {
+        const float *logits = llama_get_logits_ith(ctx, -1);
+        const auto best = static_cast<llama_token>(std::max_element(logits, logits + n_vocab) - logits);
+        char piece[256];
+        const int n = llama_token_to_piece(vocab, best, piece, sizeof(piece), 0, false);
+        return n <= 0 || !(std::isalnum(static_cast<unsigned char>(piece[0])) || piece[0] == '\'');
+    }
+    // Ends a sentence that ran out of words, at its last comma if enough comes before it.
+    static void finish_line(std::string &output, size_t begin) {
+        const size_t comma = output.rfind(',');
+        if (comma != std::string::npos && comma > begin &&
+                std::count(output.begin() + begin, output.begin() + comma, ' ') >= 3) output.resize(comma);
+        output += ".\"}";
+    }
 public:
     ~KingdomLlama() override { close_model(); }
     bool is_supported() const { return cpu_supported(); }
@@ -126,8 +143,8 @@ public:
         const std::string grammar =
             "root ::= \"{\\\"action\\\":\\\"\" action \"\\\",\\\"dialogue\\\":\\\"\" line \"\\\"}\"\n"
             "action ::= " + alternatives + "\n"
-            "line ::= word (\" \" word){0,11} [.!?]\n"
-            "word ::= [a-zA-Z0-9']{1,16} \",\"?\n";
+            "line ::= (word \",\"? \" \"){0,11} word [.!?]\n"
+            "word ::= [a-zA-Z0-9']{1,16}\n";
         const auto *vocab = llama_model_get_vocab(model);
         const std::string input = prompt.utf8().get_data();
         int count = -llama_tokenize(vocab, input.data(), input.size(), nullptr, 0, false, true);
@@ -165,7 +182,18 @@ public:
         int generated = 0;
         std::string output;
         bool complete = false;
+        const std::string opening = "\"dialogue\":\"";
         for (int step=0; step<112; ++step) {
+            const size_t found = output.find(opening);
+            if (found != std::string::npos) {
+                const size_t begin = found + opening.size();
+                if (std::count(output.begin() + begin, output.end(), ' ') >= 11 && std::isalnum(static_cast<unsigned char>(output.back())) &&
+                        wants_to_end_word(vocab, n_vocab)) {
+                    finish_line(output, begin);
+                    complete = true;
+                    break;
+                }
+            }
             start = std::chrono::steady_clock::now();
             llama_token tok = pick(rules, sampler, n_vocab);
             if (tok < 0 || llama_vocab_is_eog(vocab, tok)) break;

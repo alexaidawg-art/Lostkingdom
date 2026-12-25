@@ -6,6 +6,7 @@ const Simulation := preload("res://scripts/simulation.gd")
 const Realm := preload("res://scripts/realm.gd")
 const URL := "http://127.0.0.1:8080/v1/chat/completions"
 const ACTIONS := ["work","eat","rest","socialize","travel","shelter","trade"]
+const ACTION_HINTS := {"work":"earn coins","eat":"when hungry and carrying food","rest":"when tired","socialize":"when nothing is urgent","travel":"visit another village","shelter":"hide from danger","trade":"buy food or sell goods"}
 const MODEL := "Qwen_Qwen3-0.6B-Q4_K_M.gguf"
 const MODEL_HASH := "9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14"
 const MODEL_LABEL := "Qwen3 0.6B"
@@ -122,10 +123,14 @@ static func describe(s: Dictionary) -> String:
 	var doing: String={"work":"working","eat":"eating","rest":"resting","socialize":"talking with neighbors","travel":"travelling","shelter":"hiding from danger","trade":"trading at the market"}.get(s.get("activity",""),"idle")
 	if not str(s.get("heading","")).is_empty(): doing+=" to "+str(s.heading)
 	lines.append("You are in %s, %s." % [s.get("location","the village"),doing])
-	lines.append("You are %s, %s and %s." % [level(s.get("hunger",0),["well fed","a little hungry","very hungry","starving"]),level(s.get("fatigue",0),["well rested","a little tired","tired","exhausted"]),level(100-int(s.get("health",100)),["healthy","a little weak","weak","close to death"])])
+	# Only what stands out: a small model repeats a full list in every reply.
+	var feelings: Array[String]=[]
+	for feeling in [level(s.get("hunger",0),["","a little hungry","very hungry","starving"]),level(s.get("fatigue",0),["","a little tired","tired","exhausted"]),level(100-int(s.get("health",100)),["","a little weak","weak","close to death"])]:
+		if feeling!="": feelings.append(feeling)
+	lines.append("You have eaten and slept well." if feelings.is_empty() else "You are "+" and ".join(feelings)+".")
 	lines.append("You carry %s and %s." % [amount(s.get("food",0),"ration of food","rations of food","no food"),amount(s.get("gold",0),"gold coin","gold coins","no money")])
 	var nearby: Array=s.get("nearby",[])
-	lines.append("Near you: "+(", ".join(nearby) if not nearby.is_empty() else "no other villagers")+".")
+	lines.append("Standing near you: "+(", ".join(nearby).replace(" ("," the ").replace(")","") if not nearby.is_empty() else "no other villagers")+".")
 	var bond:=int(s.get("bond",0))
 	if bond>=15: lines.append("You trust the Traveler as a friend.")
 	elif bond>=4: lines.append("You like the Traveler.")
@@ -133,7 +138,9 @@ static func describe(s: Dictionary) -> String:
 	if not memory.is_empty():
 		lines.append("You remember:")
 		for item in memory: lines.append("- "+str(item))
-	lines.append("Allowed actions: "+", ".join(s.get("allowed_actions",[]))+".")
+	var choices: Array[String]=[]
+	for action in s.get("allowed_actions",[]): choices.append("%s (%s)" % [action,ACTION_HINTS.get(action,"")])
+	lines.append("Allowed actions: "+", ".join(choices)+".")
 	var words: String=s.get("heard_words","")
 	if words.is_empty(): lines.append("Say what is on your mind.")
 	else: lines.append("%s says to you: \"%s\"\nAnswer as %s." % [s.get("heard_from","Someone"),words.replace("\"","'"),s.get("name","yourself")])

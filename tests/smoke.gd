@@ -36,7 +36,7 @@ func run() -> void:
 	check(qwen_prompt.ends_with("<|im_start|>assistant\n<think>\n\n</think>\n\n"),"Qwen3 uses explicit non-thinking template")
 	check(qwen_prompt.count("<|im_start|>")==3 and qwen_prompt.count("<|im_end|>")==2,"heard text cannot inject chat delimiters")
 	var described:=LocalLLM.describe({"name":"Bram","role":"merchant","hunger":85,"food":0,"gold":1,"nearby":["Elara (farmer)"],"memory":["Heard Elara: Tobyn took it."],"heard_from":"Traveler","heard_words":"Say \"hi\"","allowed_actions":["rest"]})
-	check(described.contains("starving") and described.contains("no food and 1 gold coin") and described.contains("- Heard Elara: Tobyn took it.") and described.contains("Traveler says to you: \"Say 'hi'\"") and described.contains("Allowed actions: rest."),"villager state is described in plain words")
+	check(described.contains("starving") and described.contains("no food and 1 gold coin") and described.contains("- Heard Elara: Tobyn took it.") and described.contains("Traveler says to you: \"Say 'hi'\"") and described.contains("Allowed actions: rest (when tired).") and described.contains("Elara the farmer") and LocalLLM.describe({}).contains("eaten and slept well"),"villager state is described in plain words")
 	check(LocalLLM.question_echo("Are you hungry?", "are you hungry.") and not LocalLLM.question_echo("Hello", "Hello.") and not LocalLLM.question_echo("Are you hungry?", "Yes, I need bread."),"reject echoed questions, not normal greetings or answers")
 
 	var sim=Simulation.new()
