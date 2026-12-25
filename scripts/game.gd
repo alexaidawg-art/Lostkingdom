@@ -523,7 +523,7 @@ func show_journal() -> void:
 		return
 	var brain: String="Embedded neural model" if sim.mind.ready else "Rule fallback"
 	if llm.enabled and llm.native_supported:
-		brain="SmolLM2 135M | %d replies | %d actions | %.1fs last" % [llm.generated,sim.llm_actions,llm.last_ms/1000.0]
+		brain="%s | %d replies | %d actions | %.1fs last" % [LocalLLM.MODEL_LABEL,llm.generated,sim.llm_actions,llm.last_ms/1000.0]
 	elif llm.enabled:
 		brain="Loopback GGUF | %d replies" % llm.generated
 	var living:=0

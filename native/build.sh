@@ -31,10 +31,10 @@ cp "$work/build-$mode/libkingdom_llama.so" "$root/addons/kingdom_llama/libkingdo
 cp "$root/native/kingdom_llama.gdextension.in" "$root/addons/kingdom_llama/kingdom_llama.gdextension"
 cp "$work/llama.cpp/LICENSE" "$root/models/llama.cpp-license.txt"
 cp "$work/godot-cpp/LICENSE.md" "$root/models/godot-cpp-license.txt"
-model="$root/models/SmolLM2-135M-Instruct-Q4_K_M.gguf"
-hash=2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d
+model="$root/models/Qwen_Qwen3-0.6B-Q4_K_M.gguf"
+hash=9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14
 if [[ ! -f "$model" ]]; then
-  curl -fL --retry 3 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/c6f2d396a5faa22c9722908d47e8da81a5d8cebc/SmolLM2-135M-Instruct-Q4_K_M.gguf' -o "$model.tmp"
+  curl -fL --retry 3 'https://huggingface.co/bartowski/Qwen_Qwen3-0.6B-GGUF/resolve/7bcae0bc7b0606f1e948f8cdb31b98a2c10635db/Qwen_Qwen3-0.6B-Q4_K_M.gguf' -o "$model.tmp"
   echo "$hash  $model.tmp" | sha256sum -c -
   mv "$model.tmp" "$model"
 fi

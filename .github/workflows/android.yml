@@ -122,14 +122,15 @@ jobs:
           unzip -t build/LostKingdom.apk >/dev/null
           unzip -Z1 build/LostKingdom.apk > /tmp/apk-files.txt
           grep -E 'lib/arm64-v8a/libkingdom_llama[^/]*\.so$' /tmp/apk-files.txt
-          grep -F 'SmolLM2-135M-Instruct-Q4_K_M.gguf' /tmp/apk-files.txt
+          grep -F 'Qwen_Qwen3-0.6B-Q4_K_M.gguf' /tmp/apk-files.txt
           grep -F 'models/THIRD_PARTY_NOTICES.txt' /tmp/apk-files.txt
+          ! grep -F 'SmolLM2-135M-Instruct-Q4_K_M.gguf' /tmp/apk-files.txt
           ! grep -F 'libkingdom_llama.linux.x86_64.so' /tmp/apk-files.txt
           echo "APK contains ARM64 native runtime and GGUF."
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/LostKingdom.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: LostKingdom-LLM-Android-debug
+          name: LostKingdom-Qwen3-Android-debug
           path: build/LostKingdom.apk
           if-no-files-found: error
           retention-days: 14
