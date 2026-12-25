@@ -80,6 +80,8 @@ func _ready() -> void:
 	camera.zoom=Vector2(1.22,1.22)
 	camera.position_smoothing_enabled=true
 	camera.position_smoothing_speed=9
+	# Follow in step with movement, which also runs on physics frames.
+	camera.process_callback=Camera2D.CAMERA2D_PROCESS_PHYSICS
 	camera.limit_left=0; camera.limit_top=0
 	camera.limit_right=int(Realm.SIZE.x); camera.limit_bottom=int(Realm.SIZE.y)
 	llm=LocalLLM.new()
@@ -129,7 +131,8 @@ func _physics_process(delta: float) -> void:
 		sim.advance(delta,enemies,terrain)
 		online_timer+=delta
 		dispatch_player_request()
-		if player_requests.is_empty() and llm.enabled and online_timer>18 and not llm.busy and not llm.cooling_down():
+		# Idle thoughts wait until a fight is over: the model needs the same processor as the game.
+		if player_requests.is_empty() and llm.enabled and online_timer>18 and not llm.busy and not llm.cooling_down() and not in_combat():
 			online_timer=0
 			background_thought()
 		autosave+=delta
@@ -190,13 +193,23 @@ func update_enemies(delta: float) -> void:
 		e.cool=maxf(0.0,e.cool-delta)
 		if e.boss and relics.size()<3: continue
 		var range_to: float=e.pos.distance_to(player)
-		if range_to<180 and e.pos.distance_to(e.home)<280:
-			e.pos=e.pos.move_toward(player,delta*(76 if e.boss else 62))
+		# Once an enemy gives up it goes all the way home. Deciding afresh every frame made it shake at
+		# the edge of its territory.
+		if e.pos.distance_to(e.home)>=280: e.returning=true
+		elif e.pos.distance_to(e.home)<5: e.returning=false
+		if range_to<180 and not e.get("returning",false):
+			# Stop at arm's length instead of standing inside the player.
+			if range_to>20: e.pos=e.pos.move_toward(player,minf(range_to-20,delta*(76 if e.boss else 62)))
 			if range_to<25 and e.cool<=0:
 				e.cool=1.2
 				damage(18 if e.boss else 9)
 		else:
 			e.pos=e.pos.move_toward(e.home,delta*45)
+
+func in_combat() -> bool:
+	for e in enemies:
+		if e.hp>0 and e.pos.distance_to(player)<260 and not (e.boss and relics.size()<3): return true
+	return false
 
 func damage(amount: int) -> void:
 	if hurt_timer>0: return
@@ -731,7 +744,7 @@ func build_hud() -> void:
 	quest=label(Rect2(15,30,355,42),objective,"",17)
 	quest.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	button(Rect2(384,98,124,39),hud,"Speak / T" if not OS.has_feature("mobile") else "Speak",open_speech)
-	var toast:=panel(Rect2(260,142,632,52),hud)
+	var toast:=panel(Rect2(235,495,628,52),hud)
 	notice=label(Rect2(10,7,612,38),toast,"",16,Color("#f6deb4"))
 	notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	notice.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
@@ -843,6 +856,7 @@ func update_hud() -> void:
 
 func _draw() -> void:
 	var order: Array[Dictionary]=[]
+	var closest:=nearest_npc()
 	for n in sim.npcs:
 		order.append({"pos":n.pos,"kind":"npc","data":n})
 	for e in enemies:
@@ -863,7 +877,8 @@ func _draw() -> void:
 					if player.distance_to(p)<95: nameplate(p+Vector2(0,-20),n.name+" · deceased",Color("#d5c7b1"),13)
 					continue
 				character(p,Color(n.color),Color("#d8ba93"),false,Vector2.DOWN)
-				var important: bool=player.distance_to(p)<95
+				# Where villagers stand together, name only the one you would talk to.
+				var important: bool=player.distance_to(p)<95 and (closest<0 or closest==int(n.id) or p.distance_to(sim.npcs[closest].pos)>70)
 				if important:
 					nameplate(p+Vector2(0,-40),n.name+" · "+n.action,Color("#edd9af"),13)
 				else:

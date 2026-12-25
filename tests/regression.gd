@@ -27,11 +27,43 @@ func run() -> void:
 	navigation(game.terrain)
 	starvation(game.terrain)
 	llm_failures(game)
+	combat(game)
 	saves(game)
 	print("RESULT: ",passed," passed / ",failed," failed")
 	game.queue_free()
 	await process_frame
 	quit(0 if failed==0 else 1)
+
+func combat(game) -> void:
+	game.make_enemies()
+	var e: Dictionary=game.enemies[9]
+	# The player waits just outside the territory; the enemy must not shake at its edge.
+	game.player=e.home+Vector2(0,330)
+	e.pos=e.home+Vector2(0,270)
+	var turns:=0
+	var last:=Vector2.ZERO
+	for i in 600:
+		var before: Vector2=e.pos
+		game.update_enemies(1.0/60)
+		var step: Vector2=e.pos-before
+		if step.dot(last)<0: turns+=1
+		if step!=Vector2.ZERO: last=step
+	check(turns<=2,"an enemy at the edge of its territory goes home without shaking (%d turns)" % turns)
+	game.make_enemies()
+	e=game.enemies[9]
+	game.player=e.home+Vector2(60,0)
+	game.hp=100
+	game.hurt_timer=0.0
+	check(game.in_combat(),"a nearby enemy counts as combat")
+	for i in 180: game.update_enemies(1.0/60)
+	check(game.hp<100 and e.pos.distance_to(game.player)>15,"an enemy still attacks, without standing inside the player")
+	for other in game.enemies: other.hp=0
+	check(not game.in_combat(),"combat ends when enemies are defeated")
+	game.make_enemies()
+	game.player=Realm.SPAWN
+	game.hp=100
+	var meshes: int=game.terrain.find_children("*","MeshInstance2D",true,false).size()
+	check(meshes>20 and meshes<150,"scenery is baked into %d meshes" % meshes)
 
 func arrives(sim,n: Dictionary,terrain,seconds: float) -> bool:
 	for i in int(seconds*60):
