@@ -401,6 +401,10 @@ func show_journal() -> void:
 		close_modal()
 		return
 	var brain: String="Embedded neural model" if sim.mind.ready else "Rule fallback"
+	if llm.enabled and llm.native_supported:
+		brain="SmolLM2 135M | %d replies | %d actions | %.1fs last" % [llm.generated,sim.llm_actions,llm.last_ms/1000.0]
+	elif llm.enabled:
+		brain="Loopback GGUF | %d replies" % llm.generated
 	var living:=0
 	for n in sim.npcs:
 		if n.alive: living+=1
@@ -611,6 +615,7 @@ func build_hud() -> void:
 	ask_button=button(Rect2(353,352,68,45),info_panel,"Ask",ask_npc,true)
 	give_button=button(Rect2(429,352,146,45),info_panel,"Give ration",give_food,true)
 	llm_button=button(Rect2(583,352,129,45),info_panel,"GGUF: OFF",toggle_llm)
+	llm_button.add_theme_font_size_override("font_size",14)
 	buy_food_button=button(Rect2(20,352,210,45),info_panel,"Buy ration  •  2g",buy_food,true)
 	buy_draught_button=button(Rect2(242,352,230,45),info_panel,"Buy draught  •  4g",buy_draught,true)
 	give_button.hide()
