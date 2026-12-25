@@ -10,7 +10,7 @@ An original Android-first top-down RPG and autonomous-village experiment, built 
 
 **Godot:** open `project.godot` and press Run (F6/F5 from the editor; use F5 to run the project). The project has no required external libraries or model downloads.
 
-**Android:** open [Actions](https://github.com/alexaidawg-art/Lostkingdom/actions), select a successful **Test and build Android** run, download `LostKingdom-Android-debug`, extract the ZIP, and install the APK on an ARM64 Android phone. The artifact is a debug build, not a Play Store release. The first build and real handset compatibility still need verification. A project ZIP is importable in the Godot Android editor without the APK.
+**Android:** open [Actions](https://github.com/alexaidawg-art/Lostkingdom/actions), select a successful **Test and build Android** run, download `LostKingdom-LLM-Android-debug`, extract the ZIP, and install the APK on an ARM64 Android phone. The artifact is a debug build, not a Play Store release. The native edition has a separate debug app ID and save from v0.1; real handset compatibility still needs verification. A project ZIP is importable in the Godot Android editor without the APK.
 
 | Action | Desktop | Phone |
 |---|---|---|
@@ -33,7 +33,7 @@ At a village's central well, open the market to buy rations or healing draughts.
 - Food is consumed, purchased from finite market inventories at scarcity-driven prices, or produced by farmers. Periodic crop blights and spoilage create local food shortages; desperate residents may seek stocked neighboring villages. Long travel and work burn more energy than rest. Zero energy damages vitality; zero vitality causes persistent death. These are fictional game mechanics.
 - A staggered scheduler advances one resident's cognition every 0.65 game seconds. World time pauses when a menu is open or the application is not running.
 - An original tiny **11,548-parameter quantized autoregressive neural language model** chooses among seven bounded actions and generates short state-conditioned sentences. It does not understand arbitrary conversation. The weights are bundled in `models/village_mind.json`, and inference is entirely inside GDScript.
-- Optional same-device **real GGUF LLM** integration uses a local llama-server HTTP endpoint. It is opt-in, not a cloud API, and is not bundled with the APK. See [local model setup](docs/local-llm.md). Invalid, late or unavailable responses fall back to the embedded model.
+- **Native GGUF LLM edition:** one shared SmolLM2-135M-Instruct Q4_K_M model with llama.cpp, enabled by default when packaged. Each villager supplies their own state and memories, and a worker thread generates a constrained action and short conversational response. Native model turns are staggered; the tiny GDScript model remains available for all other decisions. The simulation authoritatively validates action proposals and consumes them on normal turns. Source-only builds can optionally use a same-device loopback server. See [local model setup](docs/local-llm.md).
 
 ## Validation
 
@@ -52,4 +52,4 @@ OPENBLAS_NUM_THREADS=1 python tools/train_model.py
 
 ## First milestone limitations
 
-This is a playable, headless-tested prototype rather than a finished commercial game. The artwork is original procedural 2D illustration, and the quest loop is single-player. Buildings are exterior-only. There is no automatic world simulation when the game is closed, no multiplayer, voice, in-app native GGUF runtime, or direct agent control yet. Graphics and touch ergonomics need an actual device run; Android CI is intended to produce a test APK.
+This is a playable, headless-tested prototype rather than a finished commercial game. The artwork is original procedural 2D illustration, and the quest loop is single-player. Buildings are exterior-only. There is no automatic world simulation when the game is closed, no multiplayer, voice, or direct agent control yet. Graphics and touch ergonomics need an actual device run; Android CI is intended to produce a test APK.

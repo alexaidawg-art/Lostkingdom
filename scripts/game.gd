@@ -9,6 +9,7 @@ const MAX_HP=100
 var terrain
 var sim=Simulation.new()
 var llm
+var llm_cursor := 0
 var player:=Realm.SPAWN
 var camera: Camera2D
 var hp:=100
@@ -95,6 +96,7 @@ func make_enemies() -> void:
 	enemies.append({"id":enemies.size(),"name":"Lord Veyr","pos":p,"home":p,"hp":150,"max_hp":150,"site":-1,"relic":false,"boss":true,"cool":0.0})
 
 func _physics_process(delta: float) -> void:
+	if llm_button and llm_button.visible: update_llm_button()
 	anim+=delta
 	notice_timer=maxf(0,notice_timer-delta)
 	sword_timer=maxf(0,sword_timer-delta)
@@ -117,8 +119,12 @@ func _physics_process(delta: float) -> void:
 		online_timer+=delta
 		if llm.enabled and online_timer>18 and not llm.busy:
 			online_timer=0
-			var n: Dictionary=sim.npcs[sim.cursor]
-			if n.alive: llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos))
+			for i in sim.npcs.size():
+				var n: Dictionary=sim.npcs[llm_cursor]
+				llm_cursor=(llm_cursor+1)%sim.npcs.size()
+				if n.alive:
+					llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos))
+					break
 		autosave+=delta
 		if autosave>30:
 			autosave=0
@@ -356,7 +362,7 @@ func llm_answer(id: int,a: String,line: String) -> void:
 	var danger:=false
 	for e in enemies:
 		if e.hp>0 and n.pos.distance_to(e.pos)<145: danger=true
-	if n.pos.distance_to(n.target)<12: sim.apply(n,a,danger)
+	if not danger: sim.propose_llm(id,a)
 	sim.remember(n,"Local model: "+line)
 	if selected_npc==id and modal=="dialogue": info_text.text=npc_details(n,line)
 	flash(n.name+" replied using local LLM.")
@@ -369,10 +375,10 @@ func llm_fail(reason: String) -> void:
 func toggle_llm() -> void:
 	llm.enabled=not llm.enabled
 	update_llm_button()
-	flash("Local endpoint 127.0.0.1:8080 enabled." if llm.enabled else "Embedded model active.")
+	flash(("On-device native LLM enabled." if llm.native_supported else "Local endpoint 127.0.0.1:8080 enabled.") if llm.enabled else "Embedded model active.")
 
 func update_llm_button() -> void:
-	if llm_button: llm_button.text="GGUF: ON" if llm.enabled else "GGUF: OFF"
+	if llm_button: llm_button.text="GGUF: "+llm.status()
 
 func flash(message: String) -> void:
 	if notice:

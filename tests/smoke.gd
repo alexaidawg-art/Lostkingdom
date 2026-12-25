@@ -34,6 +34,20 @@ func run() -> void:
 	check(LocalLLM.parse_response('{"choices":[42]}').is_empty(),"malformed model response rejected")
 	var sim=Simulation.new()
 	check(sim.npcs.size()==18 and sim.markets.size()==6,"six settlements and eighteen named residents")
+	var tested=Simulation.new()
+	var candidate: Dictionary=tested.npcs[0]
+	var total_before: int=tested.total_actions
+	check(tested.propose_llm(0,"rest") and tested.total_actions==total_before,"LLM queues rather than performing bonus actions")
+	tested.decide(candidate,false)
+	check(candidate.action=="rest" and tested.llm_actions==1 and tested.total_actions==total_before+1,"LLM proposal consumed during normal decision")
+	tested.propose_llm(0,"work")
+	candidate.reserve=10; candidate.hunger=.9
+	tested.decide(candidate,false)
+	check(candidate.action=="eat" and tested.llm_actions==1,"stale LLM proposal cannot override urgent hunger")
+	tested.propose_llm(0,"rest")
+	tested.turn+=tested.npcs.size()*3
+	tested.decide(candidate,false)
+	check(tested.llm_actions==1 and tested.llm_proposals.is_empty(),"expired LLM proposals cannot affect later turns")
 	var n: Dictionary=sim.npcs[0]
 	n.reserve=20; n.hunger=.8; n.food=1
 	check(sim.apply(n,"eat") and n.food==0 and n.reserve>60,"eating actually consumes ration and restores energy")

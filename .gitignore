@@ -8,3 +8,11 @@ build/
 __pycache__/
 .local/
 *.tmp
+# Generated native runtime and pinned model (assembled by native/build.sh).
+native/.work/
+addons/kingdom_llama/*.so
+addons/kingdom_llama/*.gdextension
+addons/kingdom_llama/*.uid
+models/*.gguf
+models/llama.cpp-license.txt
+models/godot-cpp-license.txt

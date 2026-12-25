@@ -1,0 +1,9 @@
+Lost Kingdom — native model edition
+SmolLM2-135M-Instruct: Hugging Face TB, Apache License 2.0.
+https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct
+GGUF Q4_K_M quantization distributed by bartowski:
+https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF
+Pinned revision c6f2d396a5faa22c9722908d47e8da81a5d8cebc.
+The GGUF is redistributed unmodified. See Apache-2.0.txt.
+llama.cpp b5672: MIT, see llama.cpp-license.txt.
+godot-cpp godot-4.4.1-stable: MIT, see godot-cpp-license.txt.

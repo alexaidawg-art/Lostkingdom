@@ -12,7 +12,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     env:
       GODOT_VERSION: '4.4.1'
     steps:
@@ -66,6 +66,10 @@ jobs:
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           SETTINGS
+      - name: Build Linux native inference runtime and fetch pinned GGUF
+        run: bash native/build.sh linux "$RUNNER_TEMP/kingdom-native"
+      - name: Build Android ARM64 native inference runtime
+        run: bash native/build.sh android "$RUNNER_TEMP/kingdom-native"
       - name: Import and validate project
         run: |
           set -o pipefail
@@ -83,16 +87,27 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true' EXIT
           sleep 1
           godot --headless --path . --script tests/loopback.gd -- --test
+      - name: Run real native GGUF inference test
+        run: |
+          set -o pipefail
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/native_llm.gd -- --test 2>&1 | tee /tmp/native-llm.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/native-llm.log
       - name: Export signed debug APK
         run: |
           mkdir -p build
           godot --headless --path . --export-debug Android build/LostKingdom.apk
           test -s build/LostKingdom.apk
           unzip -t build/LostKingdom.apk >/dev/null
+          unzip -Z1 build/LostKingdom.apk > /tmp/apk-files.txt
+          grep -E 'lib/arm64-v8a/libkingdom_llama[^/]*\.so$' /tmp/apk-files.txt
+          grep -F 'SmolLM2-135M-Instruct-Q4_K_M.gguf' /tmp/apk-files.txt
+          grep -F 'models/THIRD_PARTY_NOTICES.txt' /tmp/apk-files.txt
+          ! grep -F 'libkingdom_llama.linux.x86_64.so' /tmp/apk-files.txt
+          echo "APK contains ARM64 native runtime and GGUF."
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/LostKingdom.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: LostKingdom-Android-debug
+          name: LostKingdom-LLM-Android-debug
           path: build/LostKingdom.apk
           if-no-files-found: error
           retention-days: 14

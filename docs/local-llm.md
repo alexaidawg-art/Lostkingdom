@@ -1,28 +1,30 @@
-# Optional local model (Android or desktop)
+# On-device LLM edition (v0.2)
 
-By default the in-game tiny neural model works entirely offline. It is trained on original synthetic NPC states and short text, not a general-purpose LLM. For richer language and decisions, the game optionally supports a GGUF model that you run yourself on **the same device**.
+The ARM64 Android **LLM edition** builds a native Godot GDExtension linked to llama.cpp, and bundles the pinned 105 MB SmolLM2-135M-Instruct Q4_K_M GGUF. It requires no external model server, API key, or internet access after installation.
 
-1. Choose a small instruction-tuned GGUF model compatible with llama.cpp, preferably a quantized model suitable for your available memory. The model's license governs its use and redistribution; weights are not included in the repository.
-2. Install a trusted Termux release (Android) or build llama.cpp on desktop. Follow the upstream [Android guide](https://github.com/ggml-org/llama.cpp/blob/master/docs/android.md) and [server guide](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md).
-3. Example build on Termux (verify current dependencies in the upstream guide):
+- All 18 villagers share **one** model and context; personal names, roles, reserves, food, money, recent memories, location and the traveler message are provided per request. Context resets between requests.
+- Model extraction and generation run on a single worker thread. The checked model is extracted to app-private storage so llama.cpp can memory-map it. Allow at least 300 MB of free storage beyond the APK; actual RAM use and speed depend on the phone.
+- On a normal gameplay interval (~18 seconds), a round-robin NPC is offered an LLM turn. Ask a villager a question to request a reply when the worker is idle. The simulation runs its faster neural model between native turns, and while any inference is pending. World time pauses while a menu is open.
+- Grammar-constrained output is a legal action and a short English line. Proposed actions expire, and are validated again by the simulation on its regular decision turn; the LLM cannot mint food, create items, bypass danger, or eliminate metabolic constraints. The generated sentence may still be inaccurate or repetitive.
+- **GGUF: NATIVE** means enabled but not loaded yet, **THINKING** means busy, **READY** means a native response completed, and **OFF** uses the built-in neural network. The first request takes longer because it unpacks and checks the model. A runtime failure disables GGUF until manually re-enabled.
+- This experimental debug package uses a separate Android app ID so it can coexist with v0.1 and preserve its save. Saves are separate.
 
-```sh
-pkg install git cmake clang make libandroid-spawn
-git clone https://github.com/ggml-org/llama.cpp
-cd llama.cpp
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release -t llama-server -j2
-```
+## Build and test
 
-4. With your downloaded model stored in Termux, start the server bound to loopback:
+From the project directory on a Linux x86-64 machine with CMake, Ninja, Git, curl, a C++ compiler and optionally an Android NDK:
 
 ```sh
-./build/bin/llama-server -m /path/to/your-model.gguf -c 1024 --host 127.0.0.1 --port 8080 -t 2
+bash native/build.sh linux
+# Android arm64: configure ANDROID_HOME or ANDROID_NDK_HOME first.
+bash native/build.sh android
+godot --headless --editor --path . --import --quit
+godot --headless --path . --script tests/native_llm.gd
 ```
 
-5. Leave the server running and return to Lost Kingdom. In the journal or an NPC's conversation, tap **GGUF: OFF** to opt in.
-6. Ask a villager a question. Approximately every 18 seconds the game also offers one resident a decision turn using the same endpoint. Responses must be a JSON action and a short line.
+The GitHub Actions workflow builds both libraries, downloads and SHA-256 checks the pinned model, executes real GGUF inference for two distinct NPCs on Linux, and verifies the signed Android APK contains the model and the ARM64 native library. The Linux test is not a handset performance test. Hardware compatibility and responsiveness require testing on the target Android phone.
 
-All requests stay on 127.0.0.1. No API key or internet service is used by the game. The server may need storage access to the model and adequate memory; Android may suspend Termux in the background. Start with a small context and monitor speed/temperature. The server interface is implemented and its parser and live loopback HTTP transport are automated-tested against a fake response server; live GGUF inference and Android interoperability are not yet verified. If a request fails, the game disables GGUF and continues with the embedded model.
+Weights and compiled runtime files are **generated build artifacts**, not checked in as large Git blobs. Model: [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct); [GGUF Q4_K_M](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF), revision c6f2d396a5faa22c9722908d47e8da81a5d8cebc. The native code pins llama.cpp b5672 and godot-cpp godot-4.4.1-stable. Licenses and notices are packaged with the model.
 
-The eventual native integration target is a Godot Android plugin linked to llama.cpp in-process; this milestone avoids claiming that the separate server is bundled.
+## Source-only alternative
+
+Without the generated native runtime or model the project still runs using its tiny neural model. You can opt in to the original same-device loopback llama-server on port 8080 (run a compatible server yourself). The HTTP protocol is tested against a mock server; it is not required for the LLM APK. Loopback does not connect to an external cloud service.

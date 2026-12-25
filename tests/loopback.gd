@@ -11,6 +11,7 @@ func run() -> void:
 	var backend=Backend.new()
 	root.add_child(backend)
 	backend.enabled=true
+	backend.force_loopback=true
 	backend.answered.connect(func(id:int, action:String, sentence:String):
 		completed=true
 		if id==0 and action=="work" and sentence=="The old bell rang at sunrise.":

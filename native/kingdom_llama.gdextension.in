@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "kingdom_llama_init"
+compatibility_minimum = "4.4"
+reloadable = false
+
+[libraries]
+linux.x86_64 = "res://addons/kingdom_llama/libkingdom_llama.linux.x86_64.so"
+android.arm64 = "res://addons/kingdom_llama/libkingdom_llama.android.arm64.so"

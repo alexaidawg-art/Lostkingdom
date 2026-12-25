@@ -12,6 +12,8 @@ var clock := 0.0
 var turn := 0
 var cursor := 0
 var total_actions := 0
+var llm_proposals: Dictionary = {}
+var llm_actions := 0
 var blight_village := -1
 const NAMES := ["Elara","Bram","Tobyn","Mira","Cassian","Nim","Orin","Vale","Iona","Rowan","Lark","Fen","Sable","Wren","Pip","Nessa","Aster","Kestrel"]
 const ROLES := ["farmer","merchant","wanderer"]
@@ -113,6 +115,7 @@ func metabolize(n: Dictionary) -> void:
 		n.vitality=maxf(0,float(n.vitality)-12.0)
 		if n.vitality<=0:
 			n.alive=false
+			llm_proposals.erase(int(n.id))
 			n.action="deceased"
 			n.target=n.pos
 			remember(n,"Succumbed to starvation.")
@@ -130,12 +133,23 @@ func donate(n: Dictionary) -> bool:
 
 func decide(n: Dictionary,danger: bool) -> void:
 	if not n.alive: return
+	var allowed: Array=mind.allowed(context(n,danger))
 	var a: String=mind.choose(context(n,danger))
+	var proposal: Dictionary=llm_proposals.get(int(n.id),{})
+	llm_proposals.erase(int(n.id))
+	if not proposal.is_empty() and int(proposal.expires)>=turn and allowed.has(proposal.action):
+		a=proposal.action
+		llm_actions+=1
 	# A starving non-farmer can seek a stocked nearby market when the home market is empty.
 	if not danger and n.reserve<25 and n.food==0 and n.role!="farmer" and markets[n.village].food<=0:
 		var refuge:=food_refuge(n)
 		if refuge>=0 and mind.allowed(context(n,danger)).has("travel"): a="travel"
 	apply(n,a,danger)
+
+func propose_llm(id: int, action: String) -> bool:
+	if id<0 or id>=npcs.size() or not npcs[id].alive or not mind.allowed(context(npcs[id])).has(action): return false
+	llm_proposals[id]={"action":action,"expires":turn+npcs.size()*2}
+	return true
 
 func food_refuge(n: Dictionary) -> int:
 	var selected:=-1
