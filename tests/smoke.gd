@@ -1,0 +1,135 @@
+extends SceneTree
+const Mind=preload("res://scripts/mind.gd")
+const Simulation=preload("res://scripts/simulation.gd")
+const Realm=preload("res://scripts/realm.gd")
+const LocalLLM=preload("res://scripts/local_llm.gd")
+var passed:=0
+var failed:=0
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(value: bool,description: String) -> void:
+	if value:
+		passed+=1
+		print("PASS: ",description)
+	else:
+		failed+=1
+		push_error("FAIL: "+description)
+
+func run() -> void:
+	var mind=Mind.new()
+	check(mind.ready,"bundled quantized neural model loads")
+	var calm=[false,false,false,false,true,false,true,false,false,false]
+	check(mind.choose(calm)=="work","model chooses productive work")
+	check(mind.choose([true,false,false,false,true,false,true,false,false,false])=="eat","hunger with food selects eat")
+	check(mind.choose([false,false,false,true,true,false,true,true,true,false])=="shelter","danger overrides preference")
+	check(mind.choose([false,true,false,false,true,false,true,false,false,false])=="rest","fatigue selects rest")
+	check(mind.choose([false,false,false,false,true,false,true,false,true,false])=="travel","exploration preference selects travel")
+	check(mind.choose([false,false,false,false,true,false,true,true,false,false])=="socialize","social preference selects socializing")
+	var line: String=mind.speak(calm,"work")
+	check(line.length()>8 and line.ends_with("."),"local neural language generation returns sentence")
+	check(LocalLLM.parse_response('{"choices":[{"message":{"content":"{\\"action\\":\\"work\\",\\"dialogue\\":\\"Hello.\\"}"}}]}').get("action")=="work","GGUF response accepts allowed JSON")
+	check(LocalLLM.parse_response('{"choices":[{"message":{"content":"{\\"action\\":\\"delete\\",\\"dialogue\\":\\"x\\"}"}}]}').is_empty(),"GGUF response rejects unknown action")
+	check(LocalLLM.parse_response('{"choices":[42]}').is_empty(),"malformed model response rejected")
+	var sim=Simulation.new()
+	check(sim.npcs.size()==18 and sim.markets.size()==6,"six settlements and eighteen named residents")
+	var n: Dictionary=sim.npcs[0]
+	n.reserve=20; n.hunger=.8; n.food=1
+	check(sim.apply(n,"eat") and n.food==0 and n.reserve>60,"eating actually consumes ration and restores energy")
+	n.reserve=1; n.vitality=8; n.food=0; n.action="travel"
+	sim.metabolize(n)
+	check(not n.alive and n.action=="deceased","starvation can cause irreversible death")
+	check(not sim.donate(n) and not sim.apply(n,"work"),"dead NPC cannot receive aid or act")
+	var living: Dictionary=sim.npcs[1]
+	var before: int=living.food
+	check(sim.donate(living) and living.food==before+1 and living.memory.size()>0,"player aid creates food inventory and memory")
+	living.reserve=18; living.hunger=.82
+	check(sim.apply(living,"eat") and living.reserve>50,"aid can prevent starvation")
+	sim.markets[0].food=2
+	check(sim.food_price(0)==3,"scarcity raises food price")
+	sim.markets[0].food=20
+	check(sim.food_price(0)==1,"plentiful stocks lower food price")
+	var saved=JSON.parse_string(JSON.stringify(sim.serialize()))
+	var restored=Simulation.new()
+	check(restored.restore(saved) and not restored.npcs[0].alive and restored.npcs[1].memory.size()>0,"mortality and memories persist through JSON")
+	var game=load("res://main.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	game.set_physics_process(false)
+	check(game.sim.mind.ready and game.terrain.passable(Realm.SPAWN),"game initializes to accessible spawn")
+	check(game.hud!=null and game.enemies.size()==15,"HUD and combat encounters initialize")
+	game.show_map()
+	check(game.modal=="map" and game.map_view.visible,"world map opens")
+	game.close_modal()
+	game.show_journal()
+	check(game.modal=="journal","world journal opens")
+	game.close_modal()
+	game.player=Realm.VILLAGES[0].pos
+	game.interact()
+	check(game.modal=="market" and game.buy_food_button.visible,"village market can be opened")
+	var pgold: int=game.gold
+	var expected_price: int=game.sim.food_price(0)
+	var food: int=game.provisions
+	game.buy_food()
+	check(game.gold==pgold-expected_price and game.provisions==food+1,"player purchases finite market food")
+	game.close_modal()
+	game.player=game.sim.npcs[0].pos
+	game.interact()
+	check(game.modal=="dialogue","NPC conversation opens")
+	food=game.provisions
+	game.give_food()
+	check(game.provisions==food-1 and game.sim.npcs[0].memory.size()>0,"dialogue supports food aid")
+	game.close_modal()
+	var boss: Dictionary=game.enemies[-1]
+	game.player=boss.pos
+	game.sword_timer=0
+	game.attack()
+	check(boss.hp==150,"boss sealed until all three shards recovered")
+	for site in 3:
+		for e in game.enemies:
+			if e.relic and e.site==site:
+				game.player=e.pos
+				for i in 2:
+					game.sword_timer=0
+					game.attack()
+	check(game.relics.size()==3,"each site awards a unique Crown Shard")
+	game.player=boss.pos
+	for i in 7:
+		game.sword_timer=0
+		game.attack()
+	check(game.victory and boss.hp==0 and game.modal=="victory","full quest loop can reach victory")
+	game.close_modal()
+	game.hp=1; game.hurt_timer=0; game.damage(9)
+	check(game.hp==100 and game.player==Realm.SPAWN,"player death returns to castle with penalty")
+	var saved_path="user://lost_kingdom_v1.json"
+	# Isolated XDG_DATA_HOME is set by CI; never write a player's real save.
+	game.debug_no_save=false
+	check(game.save_game(false),"game writes a save")
+	game.relics=[]; game.gold=999; game.victory=false
+	game.make_enemies()
+	check(game.load_game() and game.victory and game.relics.size()==3 and game.gold!=999 and game.enemies[-1].hp==0,"save restores completed quest and inventory")
+	DirAccess.remove_absolute(saved_path)
+	game.debug_no_save=true
+	var stress=Simulation.new()
+	var started:=Time.get_ticks_msec()
+	for i in 2000:
+		stress.advance(.65,[],game.terrain)
+	var living_count:=0
+	for person in stress.npcs:
+		if person.alive: living_count+=1
+		check(person.food>=0 and person.reserve>=0 and person.reserve<=100 and person.gold>=0,"valid resources for "+person.name)
+	check(stress.total_actions>100 and stress.day>=3,"multi-day simulated world continues making choices")
+	var crisis=Simulation.new()
+	crisis.day=2; crisis.hour=23.999
+	crisis.advance(.65,[],game.terrain)
+	check(crisis.blight_village==0 and crisis.markets[0].food==0,"seasonal blight depletes a real market")
+	var refugee: Dictionary=crisis.npcs[1]
+	refugee.reserve=12; refugee.hunger=.88; refugee.food=0; refugee.fatigue=.8; refugee.gold=7
+	crisis.decide(refugee,false)
+	check(refugee.action=="travel" and refugee.target.distance_to(Realm.VILLAGES[0].pos)>300,"starving non-farmer seeks a stocked neighboring market")
+	print("BENCHMARK: ",stress.total_actions," decisions, ",living_count," alive, ",stress.day," days, ",Time.get_ticks_msec()-started," ms, mean inference ",float(stress.mind.elapsed_usec)/maxi(1,stress.mind.decisions)/1000.0," ms")
+	print("RESULT: ",passed," passed / ",failed," failed")
+	game.queue_free()
+	await process_frame
+	quit(0 if failed==0 else 1)

@@ -1,0 +1,259 @@
+extends RefCounted
+const Realm = preload("res://scripts/realm.gd")
+const Mind = preload("res://scripts/mind.gd")
+var mind = Mind.new()
+var npcs: Array[Dictionary] = []
+var markets: Array[Dictionary] = []
+var journal: Array[String] = []
+var rng := RandomNumberGenerator.new()
+var day := 1
+var hour := 8.0
+var clock := 0.0
+var turn := 0
+var cursor := 0
+var total_actions := 0
+var blight_village := -1
+const NAMES := ["Elara","Bram","Tobyn","Mira","Cassian","Nim","Orin","Vale","Iona","Rowan","Lark","Fen","Sable","Wren","Pip","Nessa","Aster","Kestrel"]
+const ROLES := ["farmer","merchant","wanderer"]
+const COLORS := ["d6ac65","729fbd","b3cf9b","c4869b","b4a5d5","91c4bb"]
+
+func _init() -> void:
+	rng.seed=995421
+	for i in Realm.VILLAGES.size():
+		markets.append({"food":18,"goods":6,"gold":30})
+		for j in 3:
+			var p: Vector2=Realm.VILLAGES[i].pos+Vector2.from_angle(j*TAU/3)*45
+			var id := i*3+j
+			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
+	record("The six settlements wake beneath Aurel Crown.")
+
+func record(line: String) -> void:
+	journal.push_front("D%d %02d:00  %s" % [day,int(hour),line])
+	if journal.size()>40: journal.pop_back()
+
+func remember(n: Dictionary, event: String) -> void:
+	n.memory.push_front(event)
+	if n.memory.size()>10: n.memory.pop_back()
+
+func food_price(village: int) -> int:
+	var stock: int=markets[village].food
+	return 3 if stock<5 else (2 if stock<16 else 1)
+
+func context(n: Dictionary, danger: bool=false) -> Array:
+	var market: Dictionary=markets[int(n.village)]
+	var critical: bool=float(n.reserve)<15.0
+	return [float(n.hunger)>.57,float(n.fatigue)>.68 and not critical,(hour<6.0 or hour>=21.0) and not critical,danger,int(n.food)>0,int(n.goods)>0 and market.gold>0,int(n.gold)>=food_price(int(n.village)) and market.food>0,n.social,n.explore,n.home!=n.village]
+
+func advance(delta: float, enemies: Array, terrain) -> void:
+	hour += delta/18.0
+	if hour>=24:
+		day+=1
+		hour-=24.0
+		record("A new day begins.")
+		# Spoilage and an occasional localized blight put pressure on the finite food market.
+		for market in markets:
+			market.food=maxi(0,int(market.food)-1)
+		blight_village=-1
+		if day%3==0:
+			blight_village=(int(day/3)-1)%markets.size()
+			markets[blight_village].food=0
+			record("Crop blight emptied the market at "+Realm.VILLAGES[blight_village].name+".")
+	for n in npcs:
+		if not n.alive: continue
+		var p: Vector2 = n.pos
+		var target: Vector2 = n.target
+		if p.distance_to(target)>3:
+			var next := p.move_toward(target,delta*65.0)
+			if terrain.passable(next):
+				n.pos=next
+			else:
+				var direction := (target-p).normalized()
+				for a in [0.8,-0.8,1.5,-1.5,2.3,-2.3]:
+					var q: Vector2=p+direction.rotated(a)*delta*65.0
+					if terrain.passable(q):
+						n.pos=q
+						break
+		else:
+			n.village=Realm.nearest_village(p)
+	clock+=delta
+	if clock<0.65: return
+	clock-=0.65
+	turn+=1
+	# One decision per tick, staggered across all villagers.
+	var n := npcs[cursor]
+	cursor=(cursor+1)%npcs.size()
+	if not n.alive: return
+	metabolize(n)
+	if not n.alive: return
+	n.fatigue=clampf(n.fatigue+.043,0,1)
+	var danger := false
+	for e in enemies:
+		if e.hp>0 and n.pos.distance_to(e.pos)<145:
+			danger=true
+			break
+	if n.pos.distance_to(n.target)>12 and not danger:
+		if n.reserve<45 and n.food>0:
+			# Eating on the road is allowed; the traveler retains their destination.
+			var destination: Vector2=n.target
+			var old_action: String=n.action
+			apply(n,"eat")
+			n.target=destination
+			n.action=old_action
+		return
+	decide(n,danger)
+
+func metabolize(n: Dictionary) -> void:
+	if not n.alive: return
+	var burn:=2.2
+	if n.action in ["work","travel","shelter"]: burn+=2.0
+	elif n.action=="rest": burn-=0.8
+	n.reserve=maxf(0,float(n.reserve)-burn)
+	n.hunger=clampf(1.0-n.reserve/100.0,0.0,1.0)
+	if n.reserve<=0:
+		n.vitality=maxf(0,float(n.vitality)-12.0)
+		if n.vitality<=0:
+			n.alive=false
+			n.action="deceased"
+			n.target=n.pos
+			remember(n,"Succumbed to starvation.")
+			record(n.name+" died of starvation in "+Realm.location_name(n.pos)+".")
+	elif n.reserve>25:
+		n.vitality=minf(100,float(n.vitality)+2.0)
+
+func donate(n: Dictionary) -> bool:
+	if not n.alive: return false
+	n.food+=1
+	n.affinity=mini(30,n.affinity+3)
+	remember(n,"The traveler gave me a ration.")
+	record("The traveler gave food to "+n.name+".")
+	return true
+
+func decide(n: Dictionary,danger: bool) -> void:
+	if not n.alive: return
+	var a: String=mind.choose(context(n,danger))
+	# A starving non-farmer can seek a stocked nearby market when the home market is empty.
+	if not danger and n.reserve<25 and n.food==0 and n.role!="farmer" and markets[n.village].food<=0:
+		var refuge:=food_refuge(n)
+		if refuge>=0 and mind.allowed(context(n,danger)).has("travel"): a="travel"
+	apply(n,a,danger)
+
+func food_refuge(n: Dictionary) -> int:
+	var selected:=-1
+	var nearest:=INF
+	for i in markets.size():
+		if i==n.village or markets[i].food<=0 or n.gold<food_price(i): continue
+		var d: float=n.pos.distance_squared_to(Realm.VILLAGES[i].pos)
+		if d<nearest:
+			nearest=d
+			selected=i
+	return selected
+
+func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
+	if not n.alive or not mind.allowed(context(n,danger)).has(a): return false
+	var village: int=n.village
+	var market := markets[village]
+	var center: Vector2=Realm.VILLAGES[village].pos
+	var previous: String=n.action
+	n.action=a
+	total_actions+=1
+	match a:
+		"shelter":
+			n.target=Realm.VILLAGES[n.home].pos
+			remember(n,"Fled a dangerous creature.")
+		"work":
+			n.target=center+Vector2(48,48)
+			n.gold+=1
+			n.goods+=1
+			if n.role=="farmer" and village!=blight_village:
+				n.food+=1
+				market.food=mini(market.food+2,40)
+		"eat":
+			if n.food<=0: return false
+			n.food-=1
+			n.reserve=minf(100,float(n.reserve)+47.0)
+			n.hunger=1.0-n.reserve/100.0
+			n.vitality=minf(100,float(n.vitality)+8.0)
+		"rest":
+			n.target=center+Vector2(-40,30)
+			n.fatigue=maxf(0,n.fatigue-.78)
+		"trade":
+			n.target=center+Vector2(28,-25)
+			if n.goods>0 and market.gold>0:
+				n.goods-=1
+				n.gold+=1
+				market.goods=mini(market.goods+1,60)
+				market.gold-=1
+			var price:=food_price(village)
+			if n.food<3 and n.gold>=price and market.food>0:
+				n.gold-=price
+				n.food+=1
+				market.food-=1
+				market.gold+=price
+		"socialize":
+			var best: Dictionary={}
+			var d:=INF
+			for other in npcs:
+				if other.alive and other.id!=n.id and other.village==village and n.pos.distance_to(other.pos)<d:
+					d=n.pos.distance_to(other.pos)
+					best=other
+			if not best.is_empty():
+				n.target=best.pos+Vector2(18,8)
+				var key:=str(best.id)
+				n.relations[key]=mini(20,int(n.relations.get(key,0))+1)
+				remember(n,"Shared news with "+best.name+".")
+				remember(best,n.name+" shared news with me.")
+		"travel":
+			var next: int=(village+1+rng.randi_range(0,4))%Realm.VILLAGES.size()
+			if n.reserve<25 and n.food==0:
+				var refuge:=food_refuge(n)
+				if refuge>=0: next=refuge
+			n.target=Realm.VILLAGES[next].pos+Vector2(0,45)
+			remember(n,"Set out toward "+Realm.VILLAGES[next].name+".")
+	if previous!=a:
+		record(n.name+" chose "+a+" in "+Realm.VILLAGES[village].name+".")
+	return true
+
+func player_visit(n: Dictionary, message: String="") -> String:
+	if not n.alive: return "Their story has ended."
+	n.affinity=mini(30,n.affinity+1)
+	remember(n,"Met the traveler"+(": "+message.left(120) if not message.is_empty() else "."))
+	record(n.name+" spoke with the traveler.")
+	return mind.speak(context(n),n.action)
+
+func serialize() -> Dictionary:
+	var rows: Array=[]
+	for n in npcs:
+		var row := n.duplicate(true)
+		row.pos=[n.pos.x,n.pos.y]
+		row.target=[n.target.x,n.target.y]
+		rows.append(row)
+	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village}
+
+func restore(data: Dictionary) -> bool:
+	if not data.has("npcs") or not data.npcs is Array or data.npcs.size()!=npcs.size(): return false
+	if not data.has("markets") or not data.markets is Array or data.markets.size()!=markets.size(): return false
+	var rows: Array[Dictionary]=[]
+	for raw in data.npcs:
+		if not raw is Dictionary or not raw.get("pos") is Array or not raw.get("target") is Array or raw.pos.size()!=2 or raw.target.size()!=2: return false
+		var n: Dictionary=raw.duplicate(true)
+		for key in npcs[0].keys():
+			if not n.has(key): return false
+		n.pos=Vector2(float(raw.pos[0]),float(raw.pos[1]))
+		n.target=Vector2(float(raw.target[0]),float(raw.target[1]))
+		n.id=int(n.id); n.home=int(n.home); n.village=int(n.village)
+		if n.id!=rows.size(): return false
+		if n.home<0 or n.home>=markets.size() or n.village<0 or n.village>=markets.size(): return false
+		rows.append(n)
+	var new_markets: Array[Dictionary]=[]
+	for m in data.markets:
+		if not m is Dictionary or not m.has_all(["food","goods","gold"]): return false
+		new_markets.append(m)
+	npcs=rows
+	markets=new_markets
+	journal.assign(data.get("journal",[]))
+	day=int(data.get("day",1))
+	hour=float(data.get("hour",8))
+	turn=int(data.get("turn",0))
+	total_actions=int(data.get("total_actions",0))
+	blight_village=int(data.get("blight_village",-1))
+	return true

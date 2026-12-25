@@ -1,2 +1,55 @@
-# Lostkingdom
-These NPCs in this game are built different. They seem to have a mind of their own. 
+# Lost Kingdom
+
+> These NPCs in this game are built different. They seem to have a mind of their own. — Alex
+
+An original Android-first top-down RPG and autonomous-village experiment, built with Godot 4 and GDScript.
+
+![World map](docs/world-map.svg)
+
+## Play the prototype
+
+**Godot:** open `project.godot` and press Run (F6/F5 from the editor; use F5 to run the project). The project has no required external libraries or model downloads.
+
+**Android:** open [Actions](https://github.com/alexaidawg-art/Lostkingdom/actions), select a successful **Test and build Android** run, download `LostKingdom-Android-debug`, extract the ZIP, and install the APK on an ARM64 Android phone. The artifact is a debug build, not a Play Store release. The first build and real handset compatibility still need verification. A project ZIP is importable in the Godot Android editor without the APK.
+
+| Action | Desktop | Phone |
+|---|---|---|
+| Move | WASD / arrows; hold Shift to sprint | Drag the on-screen joystick |
+| Sword | Space | Attack |
+| Interact / talk | E | Talk (near a person, market or castle gate) |
+| Heal | R | Heal (draught; inn costs 3 gold if out of draughts) |
+| World map | M | Map |
+| World journal | J | Journal |
+| Save | F5 | Save (also autosaves every 30 seconds) |
+
+**Quest:** recover three Crown Shards in Wraithwood, Hollowstone Ruins and Gravefen. This removes Lord Veyr's protection at Blackspire. Defeat him, then keep exploring and witnessing the villagers' lives.
+
+At a village's central well, open the market to buy rations or healing draughts. To aid a hungry resident, speak with them and select **Give ration**. A fallen NPC stays dead in the save.
+
+## The living world
+
+- Six villages with 18 named residents, two castles, three relic sites, roaming monsters, and a day/night clock with visible dusk and night.
+- Each resident has independent food, metabolic energy, vitality, fatigue, money, goods, a destination, social preference, travel preference, relationship scores and ten recent memories.
+- Food is consumed, purchased from finite market inventories at scarcity-driven prices, or produced by farmers. Periodic crop blights and spoilage create local food shortages; desperate residents may seek stocked neighboring villages. Long travel and work burn more energy than rest. Zero energy damages vitality; zero vitality causes persistent death. These are fictional game mechanics.
+- A staggered scheduler advances one resident's cognition every 0.65 game seconds. World time pauses when a menu is open or the application is not running.
+- An original tiny **11,548-parameter quantized autoregressive neural language model** chooses among seven bounded actions and generates short state-conditioned sentences. It does not understand arbitrary conversation. The weights are bundled in `models/village_mind.json`, and inference is entirely inside GDScript.
+- Optional same-device **real GGUF LLM** integration uses a local llama-server HTTP endpoint. It is opt-in, not a cloud API, and is not bundled with the APK. See [local model setup](docs/local-llm.md). Invalid, late or unavailable responses fall back to the embedded model.
+
+## Validation
+
+```sh
+godot --headless --editor --path . --import --quit
+XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/smoke.gd -- --test
+```
+
+Tests cover the model, constrained action proposals, NPC metabolic death and aid, multi-day simulation, menus, combat quest progression, and save restoration. See [benchmark and design notes](docs/benchmark.md).
+
+To reproduce model training (Python with NumPy installed):
+
+```sh
+OPENBLAS_NUM_THREADS=1 python tools/train_model.py
+```
+
+## First milestone limitations
+
+This is a playable, headless-tested prototype rather than a finished commercial game. The artwork is original procedural 2D illustration, and the quest loop is single-player. Buildings are exterior-only. There is no automatic world simulation when the game is closed, no multiplayer, voice, in-app native GGUF runtime, or direct agent control yet. Graphics and touch ergonomics need an actual device run; Android CI is intended to produce a test APK.

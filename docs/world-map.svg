@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 710" role="img" aria-label="Lost Kingdom map showing six settlements and three Crown Shards">
+<rect width="960" height="710" fill="#14282d"/>
+<rect x="22" y="78" width="916" height="590" rx="15" fill="#354b3d" stroke="#9e9270" stroke-width="2"/>
+<text x="35" y="40" font-family="Georgia,serif" font-size="27" fill="#f0dab0">LOST KINGDOM</text>
+<text x="36" y="62" font-family="sans-serif" font-size="13" fill="#acc7b0">Aurel Crown · The six settlements · Blackspire</text>
+<ellipse cx="217.75000000000003" cy="375.6" rx="104.50000000000001" ry="96.9" fill="#263e35"/>
+<ellipse cx="396.50000000000006" cy="549.0" rx="85.25" ry="79.05" fill="#465447"/>
+<ellipse cx="817.2500000000001" cy="549.0" rx="104.50000000000001" ry="96.9" fill="#634747"/>
+<ellipse cx="699.0" cy="176.7" rx="88.0" ry="81.6" fill="#575d4b"/>
+<polyline points="446.0,184.4 446.0,245.6 314.0,245.6 162.8,230.2" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="446.0,184.4 528.5,204.8 704.5,202.2" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="446.0,245.6 410.3,317.0 327.8,357.8" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="162.8,230.2 154.5,337.4 179.2,510.8" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="327.8,357.8 451.5,383.2 561.5,439.4" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="179.2,510.8 283.8,487.8 396.5,549.0 561.5,439.4" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="704.5,202.2 729.2,263.4 778.8,365.4" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="561.5,439.4 677.0,406.2 778.8,365.4" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="778.8,365.4 803.5,459.8 817.3,549.0" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="561.5,439.4 688.0,508.2 817.3,549.0" fill="none" stroke="#a18c64" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="156.75" y="224.25" width="12" height="12" rx="2" fill="#e4bd78" stroke="#263931" stroke-width="2"/>
+<text x="162.75" y="216.25" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f4e4bf" paint-order="stroke" stroke="#263931" stroke-width="3">Briarwick</text>
+<rect x="321.75" y="351.75" width="12" height="12" rx="2" fill="#e4bd78" stroke="#263931" stroke-width="2"/>
+<text x="327.75" y="343.75" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f4e4bf" paint-order="stroke" stroke="#263931" stroke-width="3">Moonford</text>
+<rect x="698.5" y="196.2" width="12" height="12" rx="2" fill="#e4bd78" stroke="#263931" stroke-width="2"/>
+<text x="704.5" y="188.2" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f4e4bf" paint-order="stroke" stroke="#263931" stroke-width="3">Ironhollow</text>
+<rect x="173.25" y="504.75" width="12" height="12" rx="2" fill="#e4bd78" stroke="#263931" stroke-width="2"/>
+<text x="179.25" y="496.75" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f4e4bf" paint-order="stroke" stroke="#263931" stroke-width="3">Ashmere</text>
+<rect x="555.5" y="433.35" width="12" height="12" rx="2" fill="#e4bd78" stroke="#263931" stroke-width="2"/>
+<text x="561.5" y="425.35" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f4e4bf" paint-order="stroke" stroke="#263931" stroke-width="3">Raven&#x27;s Rest</text>
+<rect x="772.7500000000001" y="359.4" width="12" height="12" rx="2" fill="#e4bd78" stroke="#263931" stroke-width="2"/>
+<text x="778.7500000000001" y="351.4" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f4e4bf" paint-order="stroke" stroke="#263931" stroke-width="3">Duskvale</text>
+<path d="M 436.00000000000006 192.35000000000002 V 176.35000000000002 H 441.00000000000006 V 170.35000000000002 H 451.00000000000006 V 176.35000000000002 H 456.00000000000006 V 192.35000000000002 Z" fill="#83c8ca" stroke="#263931" stroke-width="2"/>
+<text x="446.00000000000006" y="208.35000000000002" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#83c8ca" paint-order="stroke" stroke="#263931" stroke-width="3">Aurel Crown</text>
+<path d="M 217.75000000000003 366.6 L 224.75000000000003 375.6 L 217.75000000000003 384.6 L 210.75000000000003 375.6 Z" fill="#efe0a1" stroke="#263931" stroke-width="2"/>
+<text x="217.75000000000003" y="399.6" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#efe0a1" paint-order="stroke" stroke="#263931" stroke-width="3">Wraithwood</text>
+<path d="M 666.0 274.8 L 673.0 283.8 L 666.0 292.8 L 659.0 283.8 Z" fill="#efe0a1" stroke="#263931" stroke-width="2"/>
+<text x="666.0" y="307.8" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#efe0a1" paint-order="stroke" stroke="#263931" stroke-width="3">Hollowstone Ruins</text>
+<path d="M 396.50000000000006 540.0 L 403.50000000000006 549.0 L 396.50000000000006 558.0 L 389.50000000000006 549.0 Z" fill="#efe0a1" stroke="#263931" stroke-width="2"/>
+<text x="396.50000000000006" y="573.0" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#efe0a1" paint-order="stroke" stroke="#263931" stroke-width="3">Gravefen</text>
+<path d="M 807.2500000000001 557.0 V 541.0 H 812.2500000000001 V 535.0 H 822.2500000000001 V 541.0 H 827.2500000000001 V 557.0 Z" fill="#e38a79" stroke="#263931" stroke-width="2"/>
+<text x="817.2500000000001" y="573.0" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="bold" fill="#e38a79" paint-order="stroke" stroke="#263931" stroke-width="3">Blackspire</text>
+<text x="35" y="690" fill="#e4bd78" font-family="sans-serif" font-size="13">■  Village</text>
+<text x="150" y="690" fill="#83c8ca" font-family="sans-serif" font-size="13">■  Royal castle</text>
+<text x="300" y="690" fill="#efe0a1" font-family="sans-serif" font-size="13">◆  Crown Shard</text>
+<text x="450" y="690" fill="#e38a79" font-family="sans-serif" font-size="13">■  Enemy castle</text>
+<text x="925" y="690" text-anchor="end" fill="#9daea0" font-family="sans-serif" font-size="13">3200 × 2200 world units</text>
+</svg>

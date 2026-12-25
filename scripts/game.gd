@@ -1,0 +1,728 @@
+extends Node2D
+const Realm=preload("res://scripts/realm.gd")
+const Terrain=preload("res://scripts/terrain.gd")
+const Simulation=preload("res://scripts/simulation.gd")
+const LocalLLM=preload("res://scripts/local_llm.gd")
+const MapView=preload("res://scripts/map_view.gd")
+const SAVE_PATH="user://lost_kingdom_v1.json"
+const MAX_HP=100
+var terrain
+var sim=Simulation.new()
+var llm
+var player:=Realm.SPAWN
+var camera: Camera2D
+var hp:=100
+var gold:=12
+var potions:=2
+var provisions:=4
+var relics: Array=[]
+var enemies: Array[Dictionary]=[]
+var victory:=false
+var sword_timer:=0.0
+var hurt_timer:=0.0
+var face:=Vector2.DOWN
+var anim:=0.0
+var autosave:=0.0
+var online_timer:=0.0
+var notice_timer:=0.0
+var selected_npc:=-1
+var modal:=""
+var hud: Control
+var status: Label
+var hint: Label
+var notice: Label
+var location: Label
+var time_label: Label
+var quest: Label
+var info_panel: Panel
+var info_title: Label
+var info_text: RichTextLabel
+var day_tint: CanvasModulate
+var map_view: Control
+var chat_input: LineEdit
+var ask_button: Button
+var llm_button: Button
+var give_button: Button
+var buy_food_button: Button
+var buy_draught_button: Button
+var health_bar: ProgressBar
+var touch_vector:=Vector2.ZERO
+var joystick_id:=-1
+var joystick_center:=Vector2(104,536)
+var joystick_visual: Control
+var rng:=RandomNumberGenerator.new()
+var font: Font=ThemeDB.fallback_font
+var debug_no_save:=false
+
+func _ready() -> void:
+	debug_no_save=OS.get_cmdline_user_args().has("--test")
+	rng.seed=56214
+	terrain=Terrain.new()
+	add_child(terrain)
+	terrain.z_index=-2
+	day_tint=CanvasModulate.new()
+	add_child(day_tint)
+	camera=Camera2D.new()
+	add_child(camera)
+	camera.position=player
+	camera.zoom=Vector2(1.22,1.22)
+	camera.position_smoothing_enabled=true
+	camera.position_smoothing_speed=9
+	camera.limit_left=0; camera.limit_top=0
+	camera.limit_right=int(Realm.SIZE.x); camera.limit_bottom=int(Realm.SIZE.y)
+	llm=LocalLLM.new()
+	add_child(llm)
+	llm.answered.connect(llm_answer)
+	llm.failed.connect(llm_fail)
+	make_enemies()
+	build_hud()
+	if not debug_no_save: load_game()
+	camera.position=player
+	camera.reset_smoothing()
+	flash("Find the three Crown Shards. Speak to villagers, then challenge Blackspire.")
+	update_hud()
+
+func make_enemies() -> void:
+	enemies.clear()
+	var sites:=[Vector2(650,1120),Vector2(2280,760),Vector2(1300,1800)]
+	for i in sites.size():
+		for j in 3:
+			var p: Vector2=sites[i]+Vector2.from_angle(float(j)*TAU/3)*70
+			enemies.append({"id":enemies.size(),"name":["Wraith","Stoneguard","Fen ghoul"][i],"pos":p,"home":p,"hp":48 if j==0 else 24,"max_hp":48 if j==0 else 24,"site":i,"relic":j==0,"boss":false,"cool":0.0})
+	for p in [Vector2(860,740),Vector2(1970,820),Vector2(2300,1730),Vector2(1740,1920),Vector2(2870,1370)]:
+		enemies.append({"id":enemies.size(),"name":"Hollow scout","pos":p,"home":p,"hp":24,"max_hp":24,"site":-1,"relic":false,"boss":false,"cool":0.0})
+	var p:=Realm.ENEMY_CASTLE+Vector2(0,90)
+	enemies.append({"id":enemies.size(),"name":"Lord Veyr","pos":p,"home":p,"hp":150,"max_hp":150,"site":-1,"relic":false,"boss":true,"cool":0.0})
+
+func _physics_process(delta: float) -> void:
+	anim+=delta
+	notice_timer=maxf(0,notice_timer-delta)
+	sword_timer=maxf(0,sword_timer-delta)
+	hurt_timer=maxf(0,hurt_timer-delta)
+	if modal=="":
+		var movement:=touch_vector
+		movement.x+=float(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT))-float(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT))
+		movement.y+=float(Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN))-float(Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP))
+		movement=movement.limit_length()
+		if movement.length()>.1:
+			face=movement.normalized()
+			var speed:=180.0 if not Input.is_physical_key_pressed(KEY_SHIFT) else 240.0
+			var next:=player+movement*delta*speed
+			if terrain.passable(Vector2(next.x,player.y)): player.x=next.x
+			if terrain.passable(Vector2(player.x,next.y)): player.y=next.y
+		if Input.is_physical_key_pressed(KEY_SPACE): attack()
+		camera.position=player
+		update_enemies(delta)
+		sim.advance(delta,enemies,terrain)
+		online_timer+=delta
+		if llm.enabled and online_timer>18 and not llm.busy:
+			online_timer=0
+			var n: Dictionary=sim.npcs[sim.cursor]
+			if n.alive: llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos))
+		autosave+=delta
+		if autosave>30:
+			autosave=0
+			save_game(false)
+	if notice_timer==0: notice.visible=false
+	var daylight:=clampf(sin((sim.hour-6.0)*PI/12.0),0.0,1.0)
+	day_tint.color=Color("#8397ae").lerp(Color.WHITE,daylight)
+	update_hud()
+	queue_redraw()
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and not chat_input.has_focus():
+		match event.physical_keycode:
+			KEY_E: interact()
+			KEY_R: heal()
+			KEY_M: show_map()
+			KEY_J: show_journal()
+			KEY_F5: save_game()
+			KEY_ESCAPE: close_modal()
+	if event is InputEventScreenTouch:
+		if event.pressed and modal=="" and OS.has_feature("mobile"):
+			if Rect2(899,484,225,57).has_point(event.position):
+				attack()
+				get_viewport().set_input_as_handled()
+				return
+			if Rect2(899,551,108,68).has_point(event.position):
+				interact()
+				get_viewport().set_input_as_handled()
+				return
+			if Rect2(1015,551,109,68).has_point(event.position):
+				heal()
+				get_viewport().set_input_as_handled()
+				return
+		if event.pressed and modal=="" and event.position.distance_to(joystick_center)<95:
+			joystick_id=event.index
+			touch_vector=((event.position-joystick_center)/55).limit_length()
+		elif not event.pressed and event.index==joystick_id:
+			joystick_id=-1
+			touch_vector=Vector2.ZERO
+	if event is InputEventScreenDrag and event.index==joystick_id:
+		touch_vector=((event.position-joystick_center)/55).limit_length()
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not OS.has_feature("mobile"):
+		if event.pressed and modal=="" and event.position.distance_to(joystick_center)<95:
+			joystick_id=-2
+			touch_vector=((event.position-joystick_center)/55).limit_length()
+		elif not event.pressed and joystick_id==-2:
+			joystick_id=-1
+			touch_vector=Vector2.ZERO
+	if event is InputEventMouseMotion and joystick_id==-2:
+		touch_vector=((event.position-joystick_center)/55).limit_length()
+
+func update_enemies(delta: float) -> void:
+	for e in enemies:
+		if e.hp<=0: continue
+		e.cool=maxf(0.0,e.cool-delta)
+		if e.boss and relics.size()<3: continue
+		var range_to: float=e.pos.distance_to(player)
+		if range_to<180 and e.pos.distance_to(e.home)<280:
+			e.pos=e.pos.move_toward(player,delta*(76 if e.boss else 62))
+			if range_to<25 and e.cool<=0:
+				e.cool=1.2
+				damage(18 if e.boss else 9)
+		else:
+			e.pos=e.pos.move_toward(e.home,delta*45)
+
+func damage(amount: int) -> void:
+	if hurt_timer>0: return
+	hp=maxi(0,hp-amount)
+	hurt_timer=.55
+	if hp<=0:
+		hp=MAX_HP
+		gold=maxi(0,gold-5)
+		player=Realm.SPAWN
+		camera.position=player
+		camera.reset_smoothing()
+		flash("You fell. Aurel's healers restored you; 5 gold lost.")
+
+func attack() -> void:
+	if modal!="" or sword_timer>0 or hp<=0: return
+	sword_timer=.47
+	var hit:=false
+	for e in enemies:
+		if e.hp<=0 or player.distance_to(e.pos)>72: continue
+		if e.boss and relics.size()<3:
+			flash("The Crown Seal protects Lord Veyr. Recover all three shards.")
+			continue
+		hit=true
+		e.hp=maxi(0,e.hp-24)
+		if e.hp==0:
+			gold+=5 if not e.boss else 30
+			sim.record("The traveler defeated "+e.name+".")
+			if e.relic and not relics.has(e.site):
+				relics.append(e.site)
+				flash("Crown Shard recovered! %d / 3" % relics.size())
+			elif e.boss:
+				victory=true
+				flash("BLACKSPIRE HAS FALLEN. The six villages are free!")
+				sim.record("Lord Veyr fell. The kingdom is free.")
+				save_game(false)
+				show_victory()
+			else: flash(e.name+" defeated. +5 gold")
+	if not hit and notice_timer<=0: flash("Sword drawn.")
+
+func heal() -> void:
+	if modal!="": return
+	if hp>=MAX_HP:
+		flash("Health is already full.")
+		return
+	if potions>0:
+		potions-=1
+		hp=mini(MAX_HP,hp+48)
+		flash("Drank a healing draught.")
+	elif player.distance_to(Realm.SPAWN)<190 or Realm.location_name(player) in village_names():
+		if gold>=3:
+			gold-=3
+			hp=MAX_HP
+			flash("Rested at the inn for 3 gold.")
+		else: flash("The inn costs 3 gold.")
+	else: flash("No draughts. Find a village inn.")
+
+func village_names() -> Array:
+	var names: Array=[]
+	for v in Realm.VILLAGES: names.append(v.name)
+	return names
+
+func nearest_npc() -> int:
+	var nearest:=-1
+	var dist:=92.0
+	for n in sim.npcs:
+		if not n.alive: continue
+		var d: float=player.distance_to(n.pos)
+		if d<dist:
+			nearest=int(n.id)
+			dist=d
+	return nearest
+
+func interact() -> void:
+	if modal!="":
+		close_modal()
+		return
+	for v in Realm.VILLAGES:
+		if player.distance_to(v.pos)<25:
+			open_market()
+			return
+	var id:=nearest_npc()
+	if id>=0:
+		selected_npc=id
+		var n: Dictionary=sim.npcs[id]
+		var line: String=sim.player_visit(n)
+		open_panel("dialogue",n.name+"  •  "+n.role.capitalize(),npc_details(n,line))
+		chat_input.show()
+		ask_button.show()
+		llm_button.show()
+		give_button.show()
+		update_llm_button()
+		return
+	if player.distance_to(Realm.SPAWN)<175:
+		open_panel("guide","Aurel Crown","Three shards bind the gate of Blackspire.\n\nWraithwood • Hollowstone Ruins • Gravefen\n\nDefeat the guardian at each shrine, then follow the southern road to Lord Veyr. Talk to villagers, inspect their memories, and purchase supplies at village markets.")
+		return
+	for v in Realm.VILLAGES:
+		if player.distance_to(v.pos)<125:
+			open_market()
+			return
+	flash("Approach a villager, castle gate, or village market.")
+
+func open_market() -> void:
+	var idx:=Realm.nearest_village(player)
+	var market: Dictionary=sim.markets[idx]
+	open_panel("market",Realm.VILLAGES[idx].name+" market",
+		"Rations in stock: %d    Your gold: %d    Ration price: %dg
+
+The villagers depend on local farmers for food. Buy a ration and give it to someone hungry, or stock up on healing draughts before traveling." % [market.food,gold,sim.food_price(idx)])
+	buy_food_button.text="Buy ration  •  %dg" % sim.food_price(idx)
+	buy_food_button.show()
+	buy_draught_button.show()
+
+func buy_food() -> void:
+	if modal!="market": return
+	var idx:=Realm.nearest_village(player)
+	var market: Dictionary=sim.markets[idx]
+	var price: int=sim.food_price(idx)
+	if gold>=price and market.food>0:
+		gold-=price
+		provisions+=1
+		market.food-=1
+		market.gold+=price
+		flash("Purchased one ration.")
+	else: flash("Not enough gold or no food in stock.")
+	open_market()
+
+func buy_draught() -> void:
+	if modal!="market": return
+	if gold>=4:
+		gold-=4
+		potions+=1
+		flash("Purchased a healing draught.")
+	else: flash("A draught costs 4 gold.")
+	open_market()
+
+func give_food() -> void:
+	if modal!="dialogue" or selected_npc<0: return
+	if provisions<=0:
+		flash("No rations. Buy food at a village market.")
+		return
+	var n: Dictionary=sim.npcs[selected_npc]
+	if sim.donate(n):
+		provisions-=1
+		info_text.text=npc_details(n,"Thank you, traveler. I will remember your kindness.")
+		flash("Gave a ration to "+n.name+".")
+
+func npc_details(n: Dictionary,line: String) -> String:
+	var memory: String="No memories yet." if n.memory.is_empty() else "\n".join(n.memory.slice(0,3))
+	return "“"+line+"”\n\nGoal: "+n.action.capitalize()+"    Food: "+str(n.food)+"    Gold: "+str(n.gold)+"    Bond: "+str(n.affinity)+"\nEnergy: "+str(int(n.reserve))+"/100    Vitality: "+str(int(n.vitality))+"/100\n\nRecent memories\n"+memory
+
+func ask_npc() -> void:
+	if selected_npc<0 or modal!="dialogue": return
+	var n: Dictionary=sim.npcs[selected_npc]
+	var msg:=chat_input.text.strip_edges()
+	if msg.is_empty(): return
+	chat_input.clear()
+	chat_input.release_focus()
+	var line: String=sim.player_visit(n,msg)
+	info_text.text=npc_details(n,line)
+	if llm.enabled:
+		if llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos),msg):
+			flash("Local LLM thinking…")
+		else: flash("Local model busy; embedded reply shown.")
+	else: flash("Embedded model uses world state, not free-text understanding.")
+
+func llm_answer(id: int,a: String,line: String) -> void:
+	if id<0 or id>=sim.npcs.size(): return
+	var n: Dictionary=sim.npcs[id]
+	if not n.alive: return
+	# Revalidate at application time: local model cannot override urgent needs or invent actions.
+	var danger:=false
+	for e in enemies:
+		if e.hp>0 and n.pos.distance_to(e.pos)<145: danger=true
+	if n.pos.distance_to(n.target)<12: sim.apply(n,a,danger)
+	sim.remember(n,"Local model: "+line)
+	if selected_npc==id and modal=="dialogue": info_text.text=npc_details(n,line)
+	flash(n.name+" replied using local LLM.")
+
+func llm_fail(reason: String) -> void:
+	llm.enabled=false
+	update_llm_button()
+	flash(reason)
+
+func toggle_llm() -> void:
+	llm.enabled=not llm.enabled
+	update_llm_button()
+	flash("Local endpoint 127.0.0.1:8080 enabled." if llm.enabled else "Embedded model active.")
+
+func update_llm_button() -> void:
+	if llm_button: llm_button.text="GGUF: ON" if llm.enabled else "GGUF: OFF"
+
+func flash(message: String) -> void:
+	if notice:
+		notice.text=message
+		notice.visible=true
+		notice_timer=5
+
+func show_map() -> void:
+	if modal=="map":
+		close_modal()
+		return
+	open_panel("map","The six settlements","")
+	map_view.player=player
+	map_view.relics=relics
+	map_view.show()
+	map_view.queue_redraw()
+
+func show_journal() -> void:
+	if modal=="journal":
+		close_modal()
+		return
+	var brain: String="Embedded neural model" if sim.mind.ready else "Rule fallback"
+	var living:=0
+	for n in sim.npcs:
+		if n.alive: living+=1
+	var average:=float(sim.mind.elapsed_usec)/maxi(1,sim.mind.decisions)/1000.0
+	open_panel("journal","Living world journal","%s • %d alive / %d • %d decisions • %.2f ms\n\n%s" % [brain,living,sim.npcs.size(),sim.total_actions,average,"\n".join(sim.journal.slice(0,9))])
+	llm_button.show()
+	update_llm_button()
+
+func show_victory() -> void:
+	open_panel("victory","The Lost Kingdom is restored","You broke the Crown Seal and defeated Lord Veyr.\n\nThe world remains alive. Return to the villages, meet old friends, and watch their stories unfold.\n\nYour journey is saved.")
+
+func open_panel(kind: String,title_text: String,body: String) -> void:
+	modal=kind
+	touch_vector=Vector2.ZERO
+	joystick_id=-1
+	info_panel.show()
+	info_title.text=title_text
+	info_text.text=body
+	map_view.hide()
+	chat_input.hide()
+	ask_button.hide()
+	llm_button.hide()
+	give_button.hide()
+	buy_food_button.hide()
+	buy_draught_button.hide()
+
+func close_modal() -> void:
+	if not info_panel: return
+	modal=""
+	selected_npc=-1
+	info_panel.hide()
+	chat_input.release_focus()
+	touch_vector=Vector2.ZERO
+
+func save_game(show_message: bool=true) -> bool:
+	if debug_no_save: return false
+	var dead: Array=[]
+	for e in enemies:
+		if e.hp<=0: dead.append(e.id)
+	var state={"version":1,"player":[player.x,player.y],"hp":hp,"gold":gold,"potions":potions,"provisions":provisions,"relics":relics,"dead":dead,"victory":victory,"sim":sim.serialize()}
+	var file:=FileAccess.open(SAVE_PATH+".tmp",FileAccess.WRITE)
+	if not file:
+		if show_message: flash("Could not save.")
+		return false
+	file.store_string(JSON.stringify(state))
+	file.close()
+	var err:=DirAccess.rename_absolute(SAVE_PATH+".tmp",SAVE_PATH)
+	if show_message: flash("Journey saved." if err==OK else "Could not replace save.")
+	return err==OK
+
+func load_game() -> bool:
+	if not FileAccess.file_exists(SAVE_PATH): return false
+	var f:=FileAccess.open(SAVE_PATH,FileAccess.READ)
+	if not f: return false
+	var state=JSON.parse_string(f.get_as_text())
+	if not state is Dictionary or int(state.get("version",0))!=1: return false
+	if not state.get("player") is Array or state.player.size()!=2 or not state.get("sim") is Dictionary: return false
+	if not sim.restore(state.sim): return false
+	var p:=Vector2(float(state.player[0]),float(state.player[1]))
+	if terrain.passable(p): player=p
+	hp=clampi(int(state.get("hp",100)),1,100)
+	gold=maxi(0,int(state.get("gold",12)))
+	potions=maxi(0,int(state.get("potions",2)))
+	provisions=maxi(0,int(state.get("provisions",4)))
+	relics=[]
+	for r in state.get("relics",[]):
+		if int(r) in [0,1,2] and not relics.has(int(r)): relics.append(int(r))
+	for id in state.get("dead",[]):
+		if int(id)>=0 and int(id)<enemies.size(): enemies[int(id)].hp=0
+	victory=bool(state.get("victory",false))
+	return true
+
+func _notification(what: int) -> void:
+	if what==NOTIFICATION_APPLICATION_PAUSED or what==NOTIFICATION_WM_CLOSE_REQUEST:
+		if is_node_ready() and not debug_no_save: save_game(false)
+
+func box_style(bg: Color,border: Color,radius: int=9) -> StyleBoxFlat:
+	var style:=StyleBoxFlat.new()
+	style.bg_color=bg
+	style.border_color=border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left=10
+	style.content_margin_right=10
+	style.content_margin_top=5
+	style.content_margin_bottom=5
+	return style
+
+func panel(rect: Rect2,parent: Control,opaque: bool=false) -> Panel:
+	var p:=Panel.new()
+	p.position=rect.position
+	p.size=rect.size
+	p.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	p.add_theme_stylebox_override("panel",box_style(Color("#14282d") if opaque else Color(.06,.11,.14,.90),Color("#688078"),12))
+	parent.add_child(p)
+	return p
+
+func label(rect: Rect2,parent: Control,txt: String,font_size: int=18,color: Color=Color("#e9dec3")) -> Label:
+	var l:=Label.new()
+	l.position=rect.position
+	l.size=rect.size
+	l.text=txt
+	l.add_theme_font_size_override("font_size",font_size)
+	l.add_theme_color_override("font_color",color)
+	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+func button(rect: Rect2,parent: Control,txt: String,callback: Callable,accent: bool=false) -> Button:
+	var b:=Button.new()
+	b.position=rect.position
+	b.size=rect.size
+	b.text=txt
+	b.focus_mode=Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size",17)
+	b.add_theme_color_override("font_color",Color("#f6e9d2"))
+	b.add_theme_stylebox_override("normal",box_style(Color("#42635e") if accent else Color("#223b40"),Color("#83958b") if accent else Color("#59706b"),10))
+	b.add_theme_stylebox_override("hover",box_style(Color("#536b63"),Color("#e0c99b"),10))
+	b.add_theme_stylebox_override("pressed",box_style(Color("#715c40"),Color("#ead1a1"),10))
+	b.pressed.connect(callback)
+	parent.add_child(b)
+	return b
+
+func build_hud() -> void:
+	var layer:=CanvasLayer.new()
+	add_child(layer)
+	hud=Control.new()
+	hud.size=Vector2(1152,648)
+	hud.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	layer.add_child(hud)
+	var top:=panel(Rect2(16,14,350,112),hud)
+	label(Rect2(13,6,300,28),top,"LOST KINGDOM",22,Color("#f3d9a4"))
+	location=label(Rect2(15,34,305,23),top,"Aurel Crown",17,Color("#a6c9bf"))
+	health_bar=ProgressBar.new()
+	health_bar.show_percentage=false
+	health_bar.position=Vector2(15,62)
+	health_bar.size=Vector2(320,11)
+	health_bar.max_value=100
+	health_bar.add_theme_stylebox_override("background",box_style(Color("#273e3e"),Color("#47635d"),4))
+	health_bar.add_theme_stylebox_override("fill",box_style(Color("#c67167"),Color("#ce8c71"),4))
+	top.add_child(health_bar)
+	status=label(Rect2(15,79,320,26),top,"",14)
+	var clock_panel:=panel(Rect2(802,14,334,112),hud)
+	time_label=label(Rect2(12,6,308,23),clock_panel,"Day 1  08:00",18)
+	button(Rect2(12,41,95,51),clock_panel,"Map",show_map)
+	button(Rect2(118,41,104,51),clock_panel,"Journal",show_journal)
+	button(Rect2(233,41,88,51),clock_panel,"Save",save_game)
+	var objective:=panel(Rect2(384,15,385,79),hud)
+	label(Rect2(15,5,350,24),objective,"THE CROWN SEAL",15,Color("#d4b986"))
+	quest=label(Rect2(15,30,355,42),objective,"",17)
+	quest.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	var toast:=panel(Rect2(260,142,632,52),hud)
+	notice=label(Rect2(10,7,612,38),toast,"",16,Color("#f6deb4"))
+	notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	notice.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	# Hide the whole toast together with its label.
+	notice.visibility_changed.connect(func(): toast.visible=notice.visible)
+	var action_pad:=panel(Rect2(887,473,249,160),hud)
+	var attack_button:=button(Rect2(12,11,225,57),action_pad,"ATTACK  /  SPACE",attack,true)
+	attack_button.add_theme_font_size_override("font_size",18)
+	var talk_button:=button(Rect2(12,78,108,68),action_pad,"Talk  /  E",interact)
+	var heal_button:=button(Rect2(128,78,109,68),action_pad,"Heal  /  R",heal)
+	if OS.has_feature("mobile"):
+		attack_button.text="ATTACK"
+		talk_button.text="Talk"
+		heal_button.text="Heal"
+		for b in [attack_button,talk_button,heal_button]:
+			b.mouse_filter=Control.MOUSE_FILTER_IGNORE
+			b.focus_mode=Control.FOCUS_NONE
+	var bottom:=panel(Rect2(235,553,628,79),hud)
+	hint=label(Rect2(12,9,604,60),bottom,"",17)
+	hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	hint.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	# Draw an actual touch joystick, independently of UI button input.
+	joystick_visual=Control.new()
+	joystick_visual.position=joystick_center-Vector2(90,90)
+	joystick_visual.size=Vector2(180,180)
+	joystick_visual.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	hud.add_child(joystick_visual)
+	joystick_visual.draw.connect(draw_joystick)
+	info_panel=panel(Rect2(210,115,732,410),hud,true)
+	info_panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	info_title=label(Rect2(22,12,614,36),info_panel,"",26,Color("#f3d9a4"))
+	button(Rect2(642,12,70,43),info_panel,"Close",close_modal)
+	info_text=RichTextLabel.new()
+	info_text.position=Vector2(23,64)
+	info_text.size=Vector2(686,274)
+	info_text.add_theme_font_size_override("normal_font_size",18)
+	info_text.add_theme_color_override("default_color",Color("#e7ddc9"))
+	info_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	info_text.bbcode_enabled=false
+	info_text.scroll_active=true
+	info_panel.add_child(info_text)
+	map_view=MapView.new()
+	map_view.position=Vector2(20,60)
+	map_view.size=Vector2(692,331)
+	info_panel.add_child(map_view)
+	chat_input=LineEdit.new()
+	chat_input.position=Vector2(20,352)
+	chat_input.size=Vector2(327,45)
+	chat_input.placeholder_text="Say something to remember…"
+	chat_input.max_length=160
+	chat_input.add_theme_font_size_override("font_size",16)
+	chat_input.text_submitted.connect(func(_msg): ask_npc())
+	info_panel.add_child(chat_input)
+	ask_button=button(Rect2(353,352,68,45),info_panel,"Ask",ask_npc,true)
+	give_button=button(Rect2(429,352,146,45),info_panel,"Give ration",give_food,true)
+	llm_button=button(Rect2(583,352,129,45),info_panel,"GGUF: OFF",toggle_llm)
+	buy_food_button=button(Rect2(20,352,210,45),info_panel,"Buy ration  •  2g",buy_food,true)
+	buy_draught_button=button(Rect2(242,352,230,45),info_panel,"Buy draught  •  4g",buy_draught,true)
+	give_button.hide()
+	buy_food_button.hide()
+	buy_draught_button.hide()
+	info_panel.hide()
+	map_view.hide()
+	chat_input.hide()
+	ask_button.hide()
+	llm_button.hide()
+
+func draw_joystick() -> void:
+	var c:=Vector2(90,90)
+	joystick_visual.draw_circle(c,79,Color(.06,.10,.13,.79))
+	joystick_visual.draw_arc(c,79,0,TAU,48,Color("#78918b"),2,true)
+	joystick_visual.draw_circle(c,49,Color("#293d40"))
+	for i in 4:
+		var d:=Vector2.from_angle(i*PI/2)
+		var tip:=c+d*69
+		joystick_visual.draw_colored_polygon(PackedVector2Array([tip,tip-d*12+d.orthogonal()*8,tip-d*12-d.orthogonal()*8]),Color("#c4cbb0"))
+	var p:=c+touch_vector*45
+	joystick_visual.draw_circle(p,26,Color("#75968c"))
+	joystick_visual.draw_arc(p,26,0,TAU,32,Color("#d8d7af"),2,true)
+
+func update_hud() -> void:
+	if not status: return
+	location.text=Realm.location_name(player)
+	status.text="HP %d   Gold %d   Draughts %d   Food %d" % [hp,gold,potions,provisions]
+	health_bar.value=hp
+	time_label.text="DAY %d   %02d:%02d    %s" % [sim.day,int(sim.hour),int(fmod(sim.hour,1.0)*60),"Night" if sim.hour<6 or sim.hour>=21 else "Daylight"]
+	quest.text="Kingdom restored. Explore freely." if victory else ("Defeat Lord Veyr at Blackspire." if relics.size()==3 else "Recover the Crown Shards  •  %d / 3" % relics.size())
+	var v_idx:=Realm.nearest_village(player)
+	var id:=nearest_npc()
+	if player.distance_to(Realm.VILLAGES[v_idx].pos)<25:
+		hint.text=Realm.VILLAGES[v_idx].name+" market  •  Talk to purchase provisions"
+	elif id>=0:
+		var n: Dictionary=sim.npcs[id]
+		hint.text="Talk to "+n.name+"  •  "+n.action.capitalize()+"  •  "+n.role.capitalize()
+	elif player.distance_to(Realm.SPAWN)<175:
+		hint.text="Aurel Crown gate  •  Talk for your quest"
+	else:
+		var village:=Realm.nearest_village(player)
+		if player.distance_to(Realm.VILLAGES[village].pos)<125:
+			hint.text=Realm.VILLAGES[village].name+" market  •  Talk to buy provisions"
+		else:
+			hint.text="Explore the roads  •  Open Map for relic sites"
+	joystick_visual.queue_redraw()
+
+func _draw() -> void:
+	var order: Array[Dictionary]=[]
+	for n in sim.npcs:
+		order.append({"pos":n.pos,"kind":"npc","data":n})
+	for e in enemies:
+		if e.hp>0: order.append({"pos":e.pos,"kind":"enemy","data":e})
+	order.append({"pos":player,"kind":"player","data":{}})
+	order.sort_custom(func(a,b): return a.pos.y<b.pos.y)
+	for item in order:
+		var p: Vector2=item.pos
+		match item.kind:
+			"player":
+				character(p,Color("#83c8ca"),Color("#efddaf"),true,face)
+				if hurt_timer>0: draw_arc(p+Vector2(0,-8),17,0,TAU,24,Color("#e17e70"),2,true)
+			"npc":
+				var n: Dictionary=item.data
+				if not n.alive:
+					draw_rect(Rect2(p-Vector2(8,11),Vector2(16,18)),Color("#92958a"))
+					draw_line(p+Vector2(-6,-4),p+Vector2(6,-4),Color("#515850"),2)
+					if player.distance_to(p)<95: nameplate(p+Vector2(0,-20),n.name+" · deceased",Color("#d5c7b1"),13)
+					continue
+				character(p,Color(n.color),Color("#d8ba93"),false,Vector2.DOWN)
+				var important: bool=player.distance_to(p)<95
+				if important:
+					nameplate(p+Vector2(0,-40),n.name+" · "+n.action,Color("#edd9af"),13)
+				else:
+					draw_circle(p+Vector2(0,-33),3,Color("#dfc485"))
+			"enemy":
+				var e: Dictionary=item.data
+				monster(p,e)
+	if sword_timer>.23:
+		var a:=face.angle()
+		draw_arc(player,45,a-1.45,a+1.45,18,Color("#fff0ba"),8,true)
+		draw_arc(player,56,a-1.2,a+1.2,16,Color(.98,.75,.38,.42),3,true)
+
+func nameplate(p: Vector2,txt: String,color: Color,fs: int=14) -> void:
+	var w:=font.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x
+	draw_rect(Rect2(p-Vector2(w/2+4,fs),Vector2(w+8,fs+4)),Color(.06,.1,.12,.88))
+	draw_string(font,p-Vector2(w/2,0),txt,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,color)
+
+func character(p: Vector2,c: Color,skin: Color,hero: bool,dir: Vector2) -> void:
+	var foot:=sin(anim*7.0+p.x*.05)*1.5
+	draw_circle(p+Vector2(0,3),13,Color(.06,.09,.10,.42))
+	draw_rect(Rect2(p+Vector2(-7,-6+foot),Vector2(5,12)),Color("#263331"))
+	draw_rect(Rect2(p+Vector2(2,-6-foot),Vector2(5,12)),Color("#263331"))
+	draw_rect(Rect2(p+Vector2(-10,-22),Vector2(20,18)),c.darkened(.28))
+	draw_rect(Rect2(p+Vector2(-8,-22),Vector2(13,16)),c)
+	draw_rect(Rect2(p+Vector2(-11,-20),Vector2(4,13)),skin)
+	draw_rect(Rect2(p+Vector2(7,-20),Vector2(4,13)),skin)
+	draw_rect(Rect2(p+Vector2(-8,-34),Vector2(16,14)),skin)
+	draw_rect(Rect2(p+Vector2(-9,-35),Vector2(18,6)),Color("#4b3d35"))
+	draw_rect(Rect2(p+Vector2(-4,-28),Vector2(2,3)),Color("#253236"))
+	draw_rect(Rect2(p+Vector2(3,-28),Vector2(2,3)),Color("#253236"))
+	draw_rect(Rect2(p+Vector2(-8,-9),Vector2(16,3)),Color("#524338"))
+	if hero:
+		draw_colored_polygon(PackedVector2Array([p+Vector2(-12,-24),p+Vector2(-17,0),p+Vector2(-7,-3),p+Vector2(-5,-22)]),Color("#b7c7b4"))
+		draw_line(p+Vector2(10,-11),p+Vector2(10,-11)+dir*22,Color("#dde0d2"),5,true)
+		draw_line(p+Vector2(10,-11)-dir.orthogonal()*5,p+Vector2(10,-11)+dir.orthogonal()*5,Color("#d6ae63"),3,true)
+		draw_arc(p,19,0,TAU,24,Color(.65,.85,.78,.8),1.5,true)
+
+func monster(p: Vector2,e: Dictionary) -> void:
+	var s:=1.45 if e.boss else 1.0
+	var c:=Color("#b66267") if e.boss else Color("#809681")
+	draw_circle(p+Vector2(0,3),15*s,Color(.08,.10,.10,.5))
+	draw_colored_polygon(PackedVector2Array([p+Vector2(-13,2)*s,p+Vector2(-12,-23)*s,p+Vector2(0,-40)*s,p+Vector2(12,-23)*s,p+Vector2(13,2)*s,p+Vector2(0,-5)*s]),c.darkened(.32))
+	draw_rect(Rect2(p+Vector2(-9,-27)*s,Vector2(18,20)*s),c)
+	draw_rect(Rect2(p+Vector2(-6,-24)*s,Vector2(12,10)*s),Color("#27342f"))
+	draw_rect(Rect2(p+Vector2(-5,-21)*s,Vector2(3,3)*s),Color("#f7a56b"))
+	draw_rect(Rect2(p+Vector2(2,-21)*s,Vector2(3,3)*s),Color("#f7a56b"))
+	draw_rect(Rect2(p+Vector2(-15,-4)*s,Vector2(30,4)*s),Color("#25312e"))
+	draw_rect(Rect2(p+Vector2(-15,-4)*s,Vector2(30.0*float(e.hp)/float(e.max_hp),4)*s),Color("#c56c62"))
+	if e.relic or e.boss:
+		nameplate(p+Vector2(0,-45)*s,e.name,Color("#ffd7a8"),15)
