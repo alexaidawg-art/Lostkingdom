@@ -203,11 +203,12 @@ func saves(game) -> void:
 	check(game.save_game(false),"first save written")
 	game.gold=42
 	game.tools=3
+	game.flour=2
 	check(game.save_game(false) and FileAccess.file_exists(SAVE+".bak"),"second save keeps a backup")
 	var good:=FileAccess.get_file_as_string(SAVE)
 	game.gold=0
 	game.tools=0
-	check(game.load_game() and game.gold==42 and game.tools==3 and game.load_notice.is_empty(),"healthy save loads normally")
+	check(game.load_game() and game.gold==42 and game.tools==3 and game.flour==2 and game.load_notice.is_empty(),"healthy save loads normally")
 	check(game.sim.npcs[0].food is int and not "." in str(game.sim.npcs[0].gold),"whole numbers stay whole after loading")
 	var damaged: String=good.left(int(good.length()/2.0))
 	write(SAVE,damaged)

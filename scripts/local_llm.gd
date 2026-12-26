@@ -118,16 +118,16 @@ static func situation_for(n: Dictionary,world: String,player_message: String,per
 	var personality: String="sociable" if n.social else ("curious and independent" if n.explore else "practical and hardworking")
 	var heading: String=Realm.VILLAGES[Realm.nearest_village(n.target)].name if n.action=="travel" else ""
 	var home: Dictionary=Realm.VILLAGES[int(n.home)]
-	return {"name":n.name,"role":n.role,"personality":personality,"home":home.name,"home_trade":home.trade,"location":world,"activity":n.action,"heading":heading,"hunger":100-int(n.reserve),"fatigue":int(n.fatigue*100),"health":int(n.vitality),"food":int(n.food),"gold":int(n.gold),"bond":int(n.affinity),"nearby":perception.get("nearby",[]),"memory":memories,"heard_from":perception.get("speaker","Traveler" if not player_message.is_empty() else ""),"heard_words":player_message.left(120),"allowed_actions":allowed,"goal":perception.get("goal",""),"facts":perception.get("facts",[]),"people":perception.get("people",[]),"options":perception.get("options",{}),"sells_at":perception.get("sells_at",0)}
+	return {"name":n.name,"role":n.role,"personality":personality,"home":home.name,"home_trade":home.trade,"location":world,"activity":n.action,"heading":heading,"hunger":100-int(n.reserve),"fatigue":int(n.fatigue*100),"health":int(n.vitality),"food":int(n.food),"gold":int(n.gold),"wheat":int(n.wheat),"flour":int(n.flour),"bond":int(n.affinity),"nearby":perception.get("nearby",[]),"memory":memories,"heard_from":perception.get("speaker","Traveler" if not player_message.is_empty() else ""),"heard_words":player_message.left(120),"allowed_actions":allowed,"goal":perception.get("goal",""),"facts":perception.get("facts",[]),"people":perception.get("people",[]),"options":perception.get("options",{}),"sells_at":perception.get("sells_at",0)}
 
 # Plain sentences rather than raw numbers, which small models recite ("a hunger of 20").
 static func describe(s: Dictionary) -> String:
 	var role: String=s.get("role","villager")
 	var lines: Array[String]=["You are %s, a %s %s. Your home is %s." % [s.get("name","a villager"),s.get("personality","practical"),role,s.get("home","the village")]]
 	match role:
-		"farmer": lines.append("You farm the land and grow food. Your village is known for %s." % s.get("home_trade","grain"))
-		"merchant": lines.append("You buy and sell food and goods at the market.")
-		"wanderer": lines.append("You travel between the villages looking for work and stories.")
+		"farmer": lines.append("You farm the land and grow wheat. Your village is known for %s." % s.get("home_trade","grain"))
+		"baker": lines.append("You bake bread from flour and sell it at the market.")
+		"wanderer": lines.append("You travel between the villages, milling flour and making tools for a living.")
 	var doing: String={"work":"working","eat":"eating","rest":"resting","socialize":"talking with neighbors","travel":"travelling","shelter":"hiding from danger","trade":"trading at the market","ask":"looking for food","steal":"looking for food","give":"bringing food to someone","confront":"looking for a thief"}.get(s.get("activity",""),"idle")
 	if not str(s.get("heading","")).is_empty(): doing+=" to "+str(s.heading)
 	lines.append("You are in %s, %s." % [s.get("location","the village"),doing])
@@ -137,6 +137,10 @@ static func describe(s: Dictionary) -> String:
 		if feeling!="": feelings.append(feeling)
 	lines.append("You have eaten and slept well." if feelings.is_empty() else "You are "+" and ".join(feelings)+".")
 	lines.append("You carry %s and %s." % [amount(s.get("food",0),"ration of food","rations of food","no food"),amount(s.get("gold",0),"gold coin","gold coins","no money")])
+	var sacks: Array[String]=[]
+	for item in ["wheat","flour"]:
+		if s.get(item,0)>0: sacks.append(amount(s[item],"sack of "+item,"sacks of "+item,""))
+	if not sacks.is_empty(): lines.append("You also have %s to work with." % " and ".join(sacks))
 	var nearby: Array=s.get("nearby",[])
 	lines.append("Standing near you: "+(", ".join(nearby).replace(" ("," the ").replace(")","") if not nearby.is_empty() else "no other villagers")+".")
 	var bond:=int(s.get("bond",0))

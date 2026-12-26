@@ -9,7 +9,8 @@ var mind = Mind.new()
 var npcs: Array[Dictionary] = []
 var markets: Array[Dictionary] = []
 # The player follows the same rules: same pockets, same exchanges, same witnesses. The game moves them.
-var traveler := {"id":-1,"name":"Traveler","role":"traveler","alive":true,"pos":Realm.SPAWN,"village":0,"action":"travel","reserve":100.0,"food":4,"gold":12,"goods":0}
+var traveler := {"id":-1,"name":"Traveler","role":"traveler","alive":true,"pos":Realm.SPAWN,"village":0,"action":"travel","reserve":100.0,"food":4,"gold":12,"goods":0,"wheat":0,"flour":0}
+var traveler_works_at := 0 # The turn from which the Traveler can work again. Nobody works faster than a villager.
 var accuser := -1 # The last villager to accuse the Traveler, until the game has shown it.
 var journal: Array[String] = []
 var rng := RandomNumberGenerator.new()
@@ -30,7 +31,7 @@ var thefts: Dictionary = {}
 # Errands to another person, by NPC id. Not saved; the villager simply decides again.
 var intents: Dictionary = {}
 # Every ration and coin that enters or leaves the world, so tests can check that none appear from nowhere.
-var ledger := {"food_made":0,"food_eaten":0,"food_spoiled":0,"gold_made":0}
+var ledger := {"food_made":0,"food_eaten":0,"food_spoiled":0,"gold_made":0,"wheat_made":0,"wheat_used":0,"flour_made":0,"flour_used":0}
 # Recent social events in plain words, for tests and debugging. Villagers never read it.
 var chronicle: Array[String] = []
 var noted := 0
@@ -39,22 +40,27 @@ var detours: Dictionary = {}
 const HARVEST:=3
 const TOOL_WEAR:=0.4
 # The chance that someone short of food, with nothing to sell, finds a wild meal. Wanderers know the land.
-const FORAGE:={"merchant":0.4,"wanderer":0.5}
+const FORAGE:={"baker":0.4,"wanderer":0.5}
+# From field to table: one wheat makes one flour, and one flour two loaves with a good tool,
+# or one without. A loaf is a ration.
+const LOAVES:=2
+const PRICE:={"wheat":1,"flour":2}
+const WANTED:={"food":40,"goods":12,"wheat":24,"flour":12} # How much a market has room for.
+const BATCH:=3 # Wheat, flour or bread moved in one visit to the market.
 const TOOL_PRICE:=2
-const GOODS_WANTED:=12
 const GOODS_CARRIED:=6
 const NAMES := ["Elara","Bram","Tobyn","Mira","Cassian","Nim","Orin","Vale","Iona","Rowan","Lark","Fen","Sable","Wren","Pip","Nessa","Aster","Kestrel"]
-const ROLES := ["farmer","merchant","wanderer"]
+const ROLES := ["farmer","baker","wanderer"]
 const COLORS := ["d6ac65","729fbd","b3cf9b","c4869b","b4a5d5","91c4bb"]
 
 func _init() -> void:
 	rng.seed=995421
 	for i in Realm.VILLAGES.size():
-		markets.append({"food":18,"goods":6,"gold":30})
+		markets.append({"food":18,"goods":6,"gold":30,"wheat":6,"flour":4})
 		for j in 3:
 			var p: Vector2=Realm.VILLAGES[i].pos+Vector2.from_angle(j*TAU/3)*45
 			var id := i*3+j
-			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"past":[],"past_deed":0,"met_day":0,"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
+			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"wheat":0,"flour":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"past":[],"past_deed":0,"met_day":0,"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
 	record("The six settlements wake beneath Aurel Crown.")
 
 func record(line: String) -> void:
@@ -89,17 +95,16 @@ func loot(amount: int) -> void:
 func market_deal(kind: String) -> bool:
 	var market: Dictionary=markets[int(traveler.village)]
 	var price:=deal_price(kind)
-	match kind:
-		"buy food","buy tool":
-			var item: String="food" if kind=="buy food" else "goods"
+	var item: String={"tool":"goods"}.get(kind.get_slice(" ",1),kind.get_slice(" ",1))
+	match kind.get_slice(" ",0):
+		"buy":
 			if market[item]<=0 or traveler.gold<price: return false
 			market[item]-=1
 			traveler[item]+=1
 			traveler.gold-=price
 			market.gold+=price
-		"sell food","sell tool":
-			var item: String="food" if kind=="sell food" else "goods"
-			if traveler[item]<=0 or market.gold<price or market[item]>=(40 if item=="food" else GOODS_WANTED): return false
+		"sell":
+			if traveler[item]<=0 or market.gold<price or market[item]>=WANTED[item]: return false
 			market[item]+=1
 			traveler[item]-=1
 			traveler.gold+=price
@@ -112,7 +117,42 @@ func market_deal(kind: String) -> bool:
 	return true
 
 func deal_price(kind: String) -> int:
-	return {"buy food":food_price(int(traveler.village)),"buy tool":TOOL_PRICE,"sell food":1,"sell tool":1,"draught":4,"inn":3}[kind]
+	var village:=int(traveler.village)
+	return {"buy food":food_price(village),"buy tool":TOOL_PRICE,"sell food":bread_pay(village),"sell tool":1,"draught":4,"inn":3,"buy wheat":PRICE.wheat,"sell wheat":PRICE.wheat,"buy flour":PRICE.flour,"sell flour":PRICE.flour}[kind]
+
+# The Traveler can mill and bake too, one step per villager's turn.
+func traveler_work(job: String) -> bool:
+	if turn<traveler_works_at or not process(traveler,job): return false
+	traveler_works_at=turn+npcs.size()
+	return true
+
+# One step of the chain, for anyone: the material is used up, never conjured.
+func process(n: Dictionary,job: String) -> bool:
+	match job:
+		"mill":
+			if n.wheat<=0: return false
+			n.wheat-=1
+			n.flour+=1
+			ledger.wheat_used+=1
+			ledger.flour_made+=1
+		"bake":
+			if n.flour<=0: return false
+			var loaves: int=LOAVES if n.goods>0 else 1
+			if n.goods>0 and rng.randf()<TOOL_WEAR: n.goods-=1
+			n.flour-=1
+			n.food+=loaves
+			ledger.flour_used+=1
+			ledger.food_made+=loaves
+		"cook":
+			# A plain meal straight from the sack: far less than bread, but nobody starves holding grain.
+			var item: String="wheat" if n.wheat>0 else "flour"
+			if n[item]<=0: return false
+			n[item]-=1
+			n.food+=1
+			ledger[item+"_used"]+=1
+			ledger.food_made+=1
+		_: return false
+	return true
 
 func remember(n: Dictionary, event: String) -> void:
 	# A repeat refreshes the existing memory instead of crowding out others.
@@ -161,24 +201,59 @@ func food_price(village: int) -> int:
 	var stock: int=markets[village].food
 	return 3 if stock<5 else (2 if stock<16 else 1)
 
-# The market buys goods only while it has room and coins.
-func can_sell(n: Dictionary) -> bool:
+# What the market pays for a loaf: more when it runs low, never more than it charges.
+func bread_pay(village: int) -> int:
+	return 2 if markets[village].food<10 else 1
+
+func pay(item: String,village: int) -> int:
+	return bread_pay(village) if item=="food" else int(PRICE.get(item,1))
+
+# What this villager would sell now. The market buys only while it has room and coins.
+func sale(n: Dictionary) -> String:
 	var market: Dictionary=markets[int(n.village)]
-	return n.role!="farmer" and n.goods>0 and market.gold>0 and market.goods<GOODS_WANTED
+	for item in ["food","flour","wheat","goods"]:
+		if n[item]<=(3 if item=="food" else 0) or market[item]>=WANTED[item] or market.gold<pay(item,int(n.village)): continue
+		match item:
+			"food": if n.role!="baker": continue
+			"flour": if n.role=="baker": continue # Their own material.
+			"wheat": if n.role!="farmer": continue
+			"goods": if n.role=="farmer" or (n.role=="baker" and n.goods<2): continue # Bakers keep one to work with.
+		return item
+	return ""
+
+func can_sell(n: Dictionary) -> bool:
+	return sale(n)!=""
+
+# Material this villager would buy to work with. Bakers grind their own wheat when nobody sells flour.
+func supply(n: Dictionary) -> String:
+	var market: Dictionary=markets[int(n.village)]
+	if n.role=="farmer" or n.wheat+n.flour>0: return ""
+	if n.role=="baker":
+		if n.food>=9 or market.food>=30: return ""
+		if market.flour>0: return "flour" if n.gold>=PRICE.flour else ""
+	elif market.flour>=WANTED.flour-BATCH: return ""
+	return "wheat" if market.wheat>0 and n.gold>=PRICE.wheat else ""
+
+# The work at hand for everyone but farmers.
+func job(n: Dictionary) -> String:
+	if n.food==0 and n.reserve<Society.STARVING and n.wheat+n.flour>0 and not (n.role=="baker" and n.flour>0): return "cook"
+	if n.role=="baker" and n.flour>0: return "bake"
+	if n.wheat>0: return "mill"
+	return "forage" if must_forage(n) else "craft"
 
 # Foraging is a last resort for the hungry with nothing to sell, not a living.
 func must_forage(n: Dictionary) -> bool:
 	return n.role!="farmer" and n.food==0 and n.reserve<45 and not can_sell(n)
 
-# Farmers work with tools bought as goods. Without one, a harvest is a third of the size.
+# Farmers and bakers work with tools bought as goods. Without one, a harvest is a third of the size and a batch of bread half.
 func can_buy_tool(n: Dictionary) -> bool:
 	var market: Dictionary=markets[int(n.village)]
-	return n.role=="farmer" and n.goods==0 and market.goods>0 and n.gold>=TOOL_PRICE
+	return n.role in ["farmer","baker"] and n.goods==0 and market.goods>0 and n.gold>=TOOL_PRICE
 
 func context(n: Dictionary, danger: bool=false) -> Array:
 	var market: Dictionary=markets[int(n.village)]
 	var critical: bool=float(n.reserve)<15.0
-	return [float(n.hunger)>.57,float(n.fatigue)>.68 and not critical,(hour<6.0 or hour>=21.0) and not critical,danger,int(n.food)>0,can_sell(n) or can_buy_tool(n),int(n.gold)>=food_price(int(n.village)) and market.food>0,n.social,n.explore,n.home!=n.village]
+	return [float(n.hunger)>.57,float(n.fatigue)>.68 and not critical,(hour<6.0 or hour>=21.0) and not critical,danger,int(n.food)>0,can_sell(n) or can_buy_tool(n) or supply(n)!="",int(n.gold)>=food_price(int(n.village)) and market.food>0,n.social,n.explore,n.home!=n.village]
 
 func advance(delta: float, enemies: Array, terrain) -> void:
 	speech_terrain=terrain
@@ -198,6 +273,8 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 			blight_village=(int(day/3)-1)%markets.size()
 			ledger.food_spoiled+=int(markets[blight_village].food)
 			markets[blight_village].food=0
+			ledger.wheat_used+=int(markets[blight_village].wheat)
+			markets[blight_village].wheat=0
 			record("Crop blight emptied the market at "+Realm.VILLAGES[blight_village].name+".")
 	for n in npcs:
 		if not n.alive: continue
@@ -377,24 +454,29 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 			remember(n,"Fled a dangerous creature.")
 		"work":
 			n.target=center+Vector2(48,48)
-			# Work makes food or goods, never coins. Those only change hands.
+			# Work makes things, never coins. Those only change hands.
 			if n.role!="farmer":
-				if must_forage(n):
+				var task:=job(n)
+				if task=="forage":
 					if rng.randf()<FORAGE[n.role]:
 						n.food+=1
 						ledger.food_made+=1
-				else: n.goods=mini(n.goods+1,GOODS_CARRIED)
+				elif task=="craft": n.goods=mini(n.goods+1,GOODS_CARRIED)
+				else: process(n,task)
 			elif village!=blight_village:
 				var harvest: int=HARVEST if n.goods>0 else 1
 				if n.goods>0 and rng.randf()<TOOL_WEAR: n.goods-=1
-				# A farmer fills their own store first, then sells what the market has room and coins for.
+				# A farmer cooks some of the wheat for their own store, then sells what the market has room and
+				# coins for. The rest is left standing.
 				var kept: int=mini(harvest,1 if n.food>=3 and n.food<12 else (0 if n.food>=12 else harvest))
-				var sold: int=mini(harvest-kept,mini(maxi(0,40-int(market.food)),int(market.gold)))
+				var sold: int=mini(harvest-kept,mini(maxi(0,WANTED.wheat-int(market.wheat)),int(market.gold)))
 				n.food+=kept
-				market.food+=sold
+				market.wheat+=sold
 				market.gold-=sold
 				n.gold+=sold
-				ledger.food_made+=kept+sold
+				ledger.food_made+=kept
+				ledger.wheat_made+=kept+sold
+				ledger.wheat_used+=kept
 		"eat":
 			if n.food<=0: return false
 			n.food-=1
@@ -407,22 +489,30 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 			n.fatigue=maxf(0,n.fatigue-.78)
 		"trade":
 			n.target=center+Vector2(28,-25)
-			if can_sell(n):
-				n.goods-=1
-				n.gold+=1
-				market.goods+=1
-				market.gold-=1
+			if n.food==0: buy_ration(n) # A meal comes before business.
+			var item:=sale(n)
+			var material:=supply(n)
+			if item!="":
+				for i in (1 if item=="goods" else BATCH):
+					if sale(n)!=item: break
+					var earned:=pay(item,village)
+					n[item]-=1
+					n.gold+=earned
+					market[item]+=1
+					market.gold-=earned
 			elif can_buy_tool(n):
 				n.goods+=1
 				n.gold-=TOOL_PRICE
 				market.goods-=1
 				market.gold+=TOOL_PRICE
-			var price:=food_price(village)
-			if n.food<3 and n.gold>=price and market.food>0:
-				n.gold-=price
-				n.food+=1
-				market.food-=1
-				market.gold+=price
+			elif material!="":
+				for i in BATCH:
+					if market[material]<=0 or n.gold<PRICE[material]: break
+					n[material]+=1
+					n.gold-=PRICE[material]
+					market[material]-=1
+					market.gold+=PRICE[material]
+			if n.food<3 and not (n.role=="baker" and n.flour>0): buy_ration(n)
 		"socialize":
 			var best: Dictionary={}
 			var d:=INF
@@ -460,6 +550,15 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 	if previous!=a:
 		record(n.name+" chose "+a+" in "+Realm.VILLAGES[village].name+".")
 	return true
+
+func buy_ration(n: Dictionary) -> void:
+	var market: Dictionary=markets[int(n.village)]
+	var price:=food_price(int(n.village))
+	if n.gold<price or market.food<=0: return
+	n.gold-=price
+	n.food+=1
+	market.food-=1
+	market.gold+=price
 
 # Talking builds a little goodwill once a day. Words alone do not mend a grudge.
 func acquaint(n: Dictionary) -> void:
@@ -523,7 +622,8 @@ func restore(data: Dictionary) -> bool:
 	var new_markets: Array[Dictionary]=[]
 	for m in data.markets:
 		if not m is Dictionary or not m.has_all(["food","goods","gold"]): return false
-		for key in ["food","goods","gold"]:
+		for key in ["food","goods","gold","wheat","flour"]:
+			if not m.has(key): m[key]=0 # Before v0.8.
 			if not is_number(m[key]): return false
 			m[key]=int(m[key])
 		new_markets.append(m)

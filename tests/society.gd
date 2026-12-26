@@ -66,6 +66,7 @@ func run() -> void:
 	sightlines()
 	economy()
 	traveler()
+	chain()
 	print("RESULT: ",passed," passed / ",failed," failed")
 	terrain.queue_free()
 	await process_frame
@@ -592,19 +593,19 @@ func economy() -> void:
 	var elara: Dictionary=sim.npcs[0]
 	var bram: Dictionary=sim.npcs[1]
 	var coins: int=sim.total("gold")
-	sim.markets[0].food=0
+	sim.markets[0].wheat=0
 	elara.goods=1
 	elara.food=12
 	var before: int=elara.gold
 	sim.apply(elara,"work")
-	check(sim.markets[0].food==3 and elara.gold==before+3 and sim.total("gold")==coins,"the market pays a farmer for the harvest with its own coins")
+	check(sim.markets[0].wheat==3 and elara.gold==before+3 and sim.total("gold")==coins,"the market pays a farmer for the harvest with its own coins")
 	sim.markets[0].gold=0
 	sim.apply(elara,"work")
-	check(sim.markets[0].food==3 and elara.food==12,"a market without coins buys nothing")
+	check(sim.markets[0].wheat==3 and elara.food==12,"a market without coins buys nothing")
 	elara.goods=0
 	sim.markets[0].gold=30
 	sim.apply(elara,"work")
-	check(sim.markets[0].food==4,"a farmer without a tool harvests little")
+	check(sim.markets[0].wheat==4,"a farmer without a tool harvests little")
 	coins=sim.total("gold")
 	var stock: int=sim.markets[0].goods
 	sim.apply(elara,"trade")
@@ -613,7 +614,7 @@ func economy() -> void:
 	before=bram.gold
 	sim.apply(bram,"work")
 	check(bram.goods==1 and bram.gold==before,"other work makes goods, not coins")
-	sim.markets[0].goods=sim.GOODS_WANTED
+	sim.markets[0].goods=sim.WANTED.goods
 	check(not sim.can_sell(bram),"a market with enough goods buys no more")
 	bram.merge({"food":0,"gold":0,"goods":0,"reserve":30.0,"hunger":0.7},true)
 	var found:=0
@@ -745,6 +746,70 @@ func traveler() -> void:
 	check(copy.restore(JSON.parse_string(text)) and copy.society.owed_by_traveler(copy.npcs[0]).size()==1 and copy.society.current_goal(copy.npcs[0]).who==Society.TRAVELER,"the Traveler's thefts survive a save")
 	for i in 200: copy.advance(0.65,[],terrain)
 	check(copy.turn>sim.turn+100,"and the world carries on")
+
+# Wheat, flour, bread: every step uses up the one before.
+func chain() -> void:
+	var sim=village()
+	var bram: Dictionary=sim.npcs[1]
+	var tobyn: Dictionary=sim.npcs[2]
+	var market: Dictionary=sim.markets[0]
+	market.merge({"food":0,"wheat":3,"flour":0,"goods":2,"gold":20},true)
+	tobyn.merge({"food":4,"gold":5,"goods":0},true)
+	bram.merge({"food":3,"gold":6,"goods":0},true)
+	var coins: int=sim.total("gold")
+	check(sim.supply(tobyn)=="wheat" and sim.apply(tobyn,"trade") and tobyn.wheat==3 and market.wheat==0 and tobyn.gold==2,"a wanderer buys wheat to mill")
+	for i in 3: sim.apply(tobyn,"work")
+	check(tobyn.wheat==0 and tobyn.flour==3 and sim.sale(tobyn)=="flour","mills it")
+	sim.apply(tobyn,"trade")
+	check(tobyn.flour==0 and market.flour==3 and tobyn.gold==8,"and earns coins by selling the flour")
+	sim.apply(bram,"trade")
+	check(bram.goods==1 and bram.gold==4,"a baker without a tool buys one first")
+	sim.apply(bram,"trade")
+	check(bram.flour==2 and bram.gold==0,"then all the flour they can pay for")
+	sim.apply(bram,"work")
+	check(bram.food==5 and bram.flour==1,"one flour makes two loaves")
+	bram.goods=0
+	sim.apply(bram,"work")
+	check(bram.food==6 and bram.flour==0,"or one without a tool")
+	sim.apply(bram,"trade")
+	check(bram.food==3 and market.food==3 and bram.gold==6 and sim.total("gold")==coins,"bakers sell bread and keep some; coins only change hands")
+	check(sim.job(bram)=="craft" and sim.supply(bram)=="flour","and need more flour")
+	market.flour=0
+	market.wheat=4
+	check(sim.supply(bram)=="wheat","a baker grinds their own when nobody sells flour")
+	# Nobody starves holding grain.
+	tobyn.merge({"food":0,"gold":0,"goods":0,"wheat":1,"reserve":20.0,"hunger":0.8},true)
+	check(sim.job(tobyn)=="cook" and sim.apply(tobyn,"work") and tobyn.food==1 and tobyn.wheat==0,"a starving miller cooks the wheat")
+	# The Traveler works at a villager's pace.
+	sim.traveler.merge({"wheat":2,"flour":0,"food":0,"goods":0},true)
+	check(sim.traveler_work("mill") and sim.traveler.flour==1 and not sim.traveler_work("mill"),"the Traveler can mill, one batch at a time")
+	sim.turn+=18
+	check(sim.traveler_work("bake") and sim.traveler.food==1 and not sim.traveler_work("bake"),"and bake")
+	sim.turn+=18
+	check(not sim.traveler_work("bake"),"but not without flour")
+	sim.traveler.gold=50
+	for stock in range(0,41):
+		market.food=stock
+		if sim.deal_price("sell food")>sim.deal_price("buy food"): check(false,"a market never pays more for bread than it charges")
+	# Saves from before the chain.
+	var text:=JSON.stringify(sim.serialize())
+	var copy=Simulation.new()
+	check(copy.restore(JSON.parse_string(text)) and copy.markets[0].wheat==market.wheat and copy.npcs[2].wheat==tobyn.wheat and copy.npcs[1].flour is int,"wheat and flour survive a save")
+	var older: Dictionary=JSON.parse_string(text)
+	for n in older.npcs:
+		n.erase("wheat"); n.erase("flour")
+		if n.role=="baker": n.role="merchant"
+	for m in older.markets: m.erase("wheat"); m.erase("flour")
+	copy=Simulation.new()
+	check(copy.restore(older) and copy.npcs[1].role=="baker" and copy.markets[0].wheat==0 and copy.total("flour")==0,"an older save loads, and its merchants become bakers")
+	var used: int=0
+	for i in 6000:
+		copy.advance(0.65,[],terrain)
+		used=copy.ledger.flour_used
+	check(used>5 and copy.npcs.all(func(n): return n.alive),"and the chain starts up by itself (%d flour used)" % used)
+	var damaged: Dictionary=JSON.parse_string(text)
+	damaged.markets[0].wheat="many"
+	check(not Simulation.new().restore(damaged),"damaged stock is rejected")
 
 func saves() -> void:
 	var sim=village()

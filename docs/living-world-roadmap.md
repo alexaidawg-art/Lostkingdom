@@ -63,12 +63,25 @@ Known limits:
 - **Kinder choices:** the LLM is not offered chatting when giving food to a starving neighbor is a comparable option.
 
 Known limits:
-- Goods are still one kind of item, and there are three professions. Production chains such as wheat, flour and bread come next.
+- Goods are still one kind of item, and there are three professions.
 - An accused Traveler faces a grudge, higher prices or refusal, but no guards or punishment.
 - The Traveler does not get hungry yet.
 
+## v0.8: Wheat, flour and bread
+- **Farmers** grow wheat, cook some for themselves and sell the rest. **Wanderers** buy wheat, mill it and sell the flour. **Bakers** (the merchants of earlier versions) buy flour, bake and sell the bread, and grind their own wheat when nobody sells flour. Whoever has no material makes tools.
+- **Materials are finite:** one wheat makes one flour, and one flour two loaves with a tool or one without. Tools wear out for farmers and bakers. Markets have limited room and coins, and pay more for bread when it runs low, never more than they charge.
+- **Fallbacks:** a starving villager cooks the grain they hold as a poor meal, and foraging remains the last resort.
+- **The Traveler** can trade wheat and flour, and mill or bake one batch per villager's turn.
+- **Saves:** older worlds start with no wheat or flour, and their merchants become bakers.
+
+Known limits:
+- Farmers still feed themselves from the field, so most bread is bought by wanderers.
+- Mills and ovens are not places yet; all work happens around the market.
+- The staged stolen-bread story completes less often than in v0.7 (1 of 24 runs, before 4), because neighbors give food more often.
+- Balanced on three seeds, without an active player, and not yet played on a phone.
+
 ## Later: Economy and inhabitants
-- Finite production chains and owner-operated stalls; wheat/bread/tool loops, real prices, supply and demand; spoilage.
+- Owner-operated stalls, more goods, and prices that follow supply and demand for everything.
 - Jobs, schedules and freely chosen goals. Guard, baker, farmer, trader and wanderer as roles, not invulnerable scripts.
 - Threats, bandits and monsters use the same needs, inventory, conversation, perception and bounded actions.
 - Investigations and guards; combat, surrender, flight, negotiation and remembered consequences.

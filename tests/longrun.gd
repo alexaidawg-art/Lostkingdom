@@ -38,6 +38,7 @@ func run() -> void:
 	var today: int=sim.day
 	var start_food: int=sim.total("food")
 	var start_gold: int=sim.total("gold")
+	var start_sacks: Array=[sim.total("wheat"),sim.total("flour")]
 	var verbs: Dictionary={}
 	var events: Dictionary={}
 	var seen:=0
@@ -102,6 +103,14 @@ func run() -> void:
 	var gold: int=start_gold+sim.ledger.gold_made
 	if sim.total("food")!=food: fail("food is not conserved: %d, expected %d" % [sim.total("food"),food])
 	if sim.total("gold")!=gold: fail("gold is not conserved: %d, expected %d" % [sim.total("gold"),gold])
+	for i in 2:
+		var item: String=["wheat","flour"][i]
+		var expected: int=start_sacks[i]+sim.ledger[item+"_made"]-sim.ledger[item+"_used"]
+		if sim.total(item)!=expected: fail("%s is not conserved: %d, expected %d" % [item,sim.total(item),expected])
+	if sim.ledger.flour_used<30: fail("the bread chain stopped: %d flour used" % sim.ledger.flour_used)
+	var wealth: Dictionary={}
+	for n in sim.npcs: wealth[n.role]=int(wealth.get(n.role,0))+n.gold
+	print("CHAIN: ",sim.ledger," | coins ",wealth)
 	print("ACTIONS: ",verbs)
 	print("SOCIAL: ",events," | food ",sim.total("food")," gold ",sim.total("gold"))
 	print("RESULT: ","passed" if problems==0 else "%d problems" % problems)

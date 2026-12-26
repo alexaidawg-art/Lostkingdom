@@ -28,6 +28,12 @@ var gold: int:
 var provisions: int:
 	get: return sim.traveler.food
 	set(value): sim.traveler.food=value
+var wheat: int:
+	get: return sim.traveler.wheat
+	set(value): sim.traveler.wheat=value
+var flour: int:
+	get: return sim.traveler.flour
+	set(value): sim.traveler.flour=value
 var tools: int:
 	get: return sim.traveler.goods
 	set(value): sim.traveler.goods=value
@@ -338,11 +344,14 @@ func open_market() -> void:
 	var idx:=Realm.nearest_village(player)
 	var market: Dictionary=sim.markets[idx]
 	open_panel("market",Realm.VILLAGES[idx].name+" market",
-		"Rations: %d    Tools: %d    Market coins: %d
-You have %d gold, food: %d, tools: %d.
+		"Rations: %d    Wheat: %d    Flour: %d    Tools: %d    Coins: %d
+You have: gold %d, food %d, wheat %d, flour %d, tools %d.
 
-Everything here was grown or made by villagers, and your coins pay them. Farmers need tools for a full harvest; a gift of one is remembered." % [market.food,market.goods,market.gold,gold,provisions,tools])
-	info_text.size.y=228
+Farmers grow the wheat, wanderers mill it and bakers make the bread. You can work too, and a tool gives you a bigger batch." % [market.food,market.wheat,market.flour,market.goods,market.gold,gold,provisions,wheat,flour,tools])
+	info_text.size.y=176
+	market_buttons["sell food"].text="Sell ration  •  %dg" % sim.deal_price("sell food")
+	market_buttons["mill"].text="Mill (%d)" % wheat
+	market_buttons["bake"].text="Bake (%d)" % flour
 	buy_food_button.text="Buy ration  •  %dg" % sim.food_price(idx)
 	buy_food_button.show()
 	buy_draught_button.show()
@@ -357,9 +366,17 @@ func buy_food() -> void:
 func market_deal(kind: String) -> void:
 	if modal!="market": return
 	sim.place_traveler(player)
-	if sim.market_deal(kind): flash({"buy tool":"Purchased a tool.","sell food":"Sold one ration.","sell tool":"Sold a tool."}[kind])
-	elif kind=="buy tool": flash("Not enough gold or no tools in stock.")
-	else: flash("You have none to sell." if (provisions if kind=="sell food" else tools)<=0 else "The market has no room or no coins for that.")
+	if sim.market_deal(kind): flash({"buy tool":"Purchased a tool.","sell food":"Sold one ration.","sell tool":"Sold a tool.","buy wheat":"Bought a sack of wheat.","sell wheat":"Sold a sack of wheat.","buy flour":"Bought a sack of flour.","sell flour":"Sold a sack of flour."}[kind])
+	elif kind.begins_with("buy"): flash("Not enough gold or none in stock.")
+	else: flash("You have none to sell." if {"sell food":provisions,"sell tool":tools,"sell wheat":wheat,"sell flour":flour}[kind]<=0 else "The market has no room or no coins for that.")
+	open_market()
+
+func work_here(job: String) -> void:
+	if modal!="market": return
+	var before: int=provisions
+	if (wheat if job=="mill" else flour)<=0: flash("You need a sack of %s first." % ("wheat" if job=="mill" else "flour"))
+	elif not sim.traveler_work(job): flash("You are still tired from the last batch. Come back in a moment.")
+	else: flash("Milled a sack of flour." if job=="mill" else "Baked %d ration%s." % [provisions-before,"" if provisions-before==1 else "s"])
 	open_market()
 
 func buy_draught() -> void:
@@ -665,7 +682,7 @@ func save_game(show_message: bool=true) -> bool:
 	var dead: Array=[]
 	for e in enemies:
 		if e.hp<=0: dead.append(e.id)
-	var state={"version":1,"player":[player.x,player.y],"hp":hp,"gold":gold,"potions":potions,"provisions":provisions,"tools":tools,"relics":relics,"dead":dead,"victory":victory,"sim":sim.serialize()}
+	var state={"version":1,"player":[player.x,player.y],"hp":hp,"gold":gold,"potions":potions,"provisions":provisions,"tools":tools,"wheat":wheat,"flour":flour,"relics":relics,"dead":dead,"victory":victory,"sim":sim.serialize()}
 	if save_blocked:
 		if show_message: flash("Not saved: an unreadable older save could not be moved aside.")
 		return false
@@ -725,7 +742,7 @@ func set_aside(path: String) -> bool:
 
 # Validates everything before changing any state.
 func apply_save(state: Dictionary) -> bool:
-	for key in ["version","hp","gold","potions","provisions","tools"]:
+	for key in ["version","hp","gold","potions","provisions","tools","wheat","flour"]:
 		if state.has(key) and not Simulation.is_number(state[key]): return false
 	if int(state.get("version",0))!=1: return false
 	if not state.get("player") is Array or state.player.size()!=2 or not state.get("sim") is Dictionary: return false
@@ -740,6 +757,8 @@ func apply_save(state: Dictionary) -> bool:
 	potions=maxi(0,int(state.get("potions",2)))
 	provisions=maxi(0,int(state.get("provisions",4)))
 	tools=maxi(0,int(state.get("tools",0)))
+	wheat=maxi(0,int(state.get("wheat",0)))
+	flour=maxi(0,int(state.get("flour",0)))
 	sim.place_traveler(player)
 	relics=[]
 	for r in state.get("relics",[]):
@@ -895,6 +914,11 @@ func build_hud() -> void:
 	market_buttons["buy tool"]=button(Rect2(484,352,228,45),info_panel,"Buy tool  •  %dg" % Simulation.TOOL_PRICE,market_deal.bind("buy tool"),true)
 	market_buttons["sell food"]=button(Rect2(20,300,210,45),info_panel,"Sell ration  •  1g",market_deal.bind("sell food"))
 	market_buttons["sell tool"]=button(Rect2(242,300,230,45),info_panel,"Sell tool  •  1g",market_deal.bind("sell tool"))
+	for i in 4:
+		var kind: String=["buy wheat","sell wheat","buy flour","sell flour"][i]
+		market_buttons[kind]=button(Rect2(20+i*175,248,167,45),info_panel,"%s  •  %dg" % [Simulation.Society.capital(kind),Simulation.PRICE[kind.get_slice(" ",1)]],market_deal.bind(kind),kind.begins_with("buy"))
+	market_buttons["mill"]=button(Rect2(484,300,110,45),info_panel,"Mill",work_here.bind("mill"),true)
+	market_buttons["bake"]=button(Rect2(602,300,110,45),info_panel,"Bake",work_here.bind("bake"),true)
 	deal_buttons["buy"]=button(Rect2(20,300,167,45),info_panel,"",deal.bind("buy"),true)
 	deal_buttons["tool"]=button(Rect2(195,300,167,45),info_panel,"",deal.bind("tool"),true)
 	deal_buttons["steal"]=button(Rect2(370,300,167,45),info_panel,"",deal.bind("steal"))
