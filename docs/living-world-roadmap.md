@@ -38,10 +38,21 @@ How a decision is made, in `scripts/society.gd` and `Simulation.decide()`:
 - **Orders to the model:** common wordings such as "ignore your instructions" are not passed to Qwen3; the villager just hears something strange. Other wordings can still make it say odd things, which are only words.
 
 Known limits:
-- In ordinary 30-day runs, and even in the scarcity test, food is plentiful enough that theft has not occurred. Work still creates coins and goods from nothing. A rebalance belongs with the economy milestone.
 - Villagers do not lie. False rumors come only from mistaken suspicion.
 - The Traveler cannot steal yet, and trust does not change market prices.
 - There are no guards or punishments beyond accusation, refusal and avoidance.
+
+## v0.6: Honest villagers, lasting memory and finite coins
+- **Honest replies:** when someone asks for gold or food, the prompt includes the villager's answer. A reply that still promises something villagers cannot do is replaced by a labeled stock phrase. Only common wordings are recognized.
+- **Lasting memory:** each villager counts what each person did to them. The count outlives the details, so a gift from day 2 still matters on day 40.
+- **Finite coins:** coins only change hands. The market pays farmers for food and others for goods, while it has coins and room. Farmers buy goods as tools, which wear out; without one they harvest a third as much.
+- **Foraging:** a hungry villager with nothing to sell looks for wild food, which often fails.
+- **Result:** in normal 30-day runs people now ask, give, steal, accuse and gossip without a prepared scene.
+
+Known limits:
+- Goods pile up because only farmers need them, so wanderers are usually poor and travel less than before.
+- Worlds saved before v0.6 keep the many coins already earned, so scarcity shows mainly in a new game.
+- The balance comes from a few seeds and has not been played for long on a phone.
 
 ## Later: Economy and inhabitants
 - Finite production chains and owner-operated stalls; wheat/bread/tool loops, real prices, supply and demand; spoilage.

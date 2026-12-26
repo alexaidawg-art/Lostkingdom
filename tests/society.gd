@@ -60,6 +60,9 @@ func run() -> void:
 	errands()
 	late_answers()
 	guilt()
+	lasting()
+	sightlines()
+	economy()
 	print("RESULT: ",passed," passed / ",failed," failed")
 	terrain.queue_free()
 	await process_frame
@@ -420,6 +423,119 @@ func guilt() -> void:
 	earlier.erase("thefts")
 	copy=Simulation.new()
 	check(copy.restore(earlier) and truth.size()==3 and copy.thefts.size()==2 and copy.thefts.has("1") and copy.thefts["1"].returned and copy.thefts.has("4") and not copy.thefts["4"].returned,"it keeps known repayments and leaves unclear cases out "+str(copy.thefts))
+
+func lasting() -> void:
+	var sim=village()
+	var tobyn: Dictionary=sim.npcs[2]
+	for i in 3: sim.donate(tobyn)
+	var known: Array=sim.society.inner_state(tobyn).facts
+	check(known.count("The Traveler has given you food 3 times.")==1 and not known.has("The Traveler gave food to you."),"repeated gifts are one memory with a count "+str(known))
+	# Forty days of trouble push every gift out of recent memory.
+	starve(sim.npcs[1])
+	sim.day+=40
+	for i in 20:
+		tobyn.food=5
+		sim.society.act(sim.npcs[1],"steal",tobyn)
+	check(not tobyn.facts.any(func(fact): return fact.actor==Society.TRAVELER) and "The Traveler has given you food 3 times." in sim.society.inner_state(tobyn).facts,"old kindness is remembered after the details fade")
+	check(sim.society.inner_state(tobyn,"Do you remember the Traveler?").facts[0].begins_with("The Traveler has given"),"and comes first when they are mentioned")
+	check(tobyn.facts.size()<=Society.MAX_FACTS and Society.tie(tobyn,1,"theft")==20,"memory stays small")
+	# Old news about oneself, heard again, does not count twice.
+	var before: float=Society.feel(tobyn,Society.TRAVELER,"gratitude")
+	check(not sim.society.learn(tobyn,{"deed":1,"kind":"gift","actor":Society.TRAVELER,"victim":2,"source":0,"hops":1,"certainty":0.8,"day":1,"told":[],"settled":false}) and Society.feel(tobyn,Society.TRAVELER,"gratitude")==before,"being reminded of a gift does not count it twice")
+	# A better account moves the blame from one person to another.
+	sim=village()
+	var fact:={"deed":1,"kind":"theft","actor":1,"victim":0,"source":4,"hops":1,"certainty":0.6,"day":1,"told":[],"settled":false}
+	sim.deeds=1
+	sim.society.learn(sim.npcs[0],fact.duplicate(true))
+	fact.actor=2
+	fact.certainty=0.9
+	sim.society.learn(sim.npcs[0],fact.duplicate(true))
+	check(Society.tie(sim.npcs[0],1,"theft")==0 and Society.tie(sim.npcs[0],2,"theft")==1,"a corrected account clears the wrong suspect")
+	var text:=JSON.stringify(sim.serialize())
+	var copy=Simulation.new()
+	check(copy.restore(JSON.parse_string(text)) and copy.npcs[0].ties==sim.npcs[0].ties,"lasting memory survives a save")
+	var older: Dictionary=JSON.parse_string(text)
+	for n in older.npcs: n.erase("ties")
+	copy=Simulation.new()
+	check(copy.restore(older) and Society.tie(copy.npcs[0],2,"theft")==1,"a v0.5 save starts from the beliefs it has")
+	var accepted: Array=[]
+	for bad in [[],{"99":{"gift":1}},{"1":3},{"1":{"envy":1}},{"1":{"gift":"many"}},{"1":{"gift":-2}}]:
+		var data: Dictionary=JSON.parse_string(text)
+		data.npcs[0].ties=bad
+		if Simulation.new().restore(data): accepted.append(bad)
+	check(accepted.is_empty(),"damaged lasting memory is rejected "+str(accepted))
+
+func sightlines() -> void:
+	# A wall between the witness and the theft.
+	var sim=village()
+	starve(sim.npcs[2])
+	var wall: Rect2=terrain.obstacles[0]
+	sim.npcs[0].pos=wall.get_center()-Vector2(wall.size.x/2+12,0)
+	sim.npcs[2].pos=sim.npcs[0].pos-Vector2(10,0)
+	sim.npcs[1].pos=wall.get_center()+Vector2(wall.size.x/2+12,0)
+	sim.society.act(sim.npcs[2],"steal",sim.npcs[0])
+	check(sim.npcs[1].facts.is_empty() and not sim.npcs[0].facts.is_empty(),"nobody witnesses a theft through a wall")
+	# One theft in Briarwick, carried from village to village by whoever walks there.
+	sim=village()
+	starve(sim.npcs[2])
+	sim.society.act(sim.npcs[2],"steal",sim.npcs[0])
+	var chain: Array=[1,4,7,10]
+	for i in 3:
+		var teller: Dictionary=sim.npcs[chain[i]]
+		var listener: Dictionary=sim.npcs[chain[i+1]]
+		teller.pos=listener.pos+Vector2(20,0)
+		teller.village=listener.village
+		sim.society.tell(teller,{"listeners":[int(listener.id)]},Society.belief(teller,sim.deeds))
+	var heard: Array=chain.map(func(id): return Society.belief(sim.npcs[id],sim.deeds))
+	check(heard.map(func(fact): return fact.hops)==[0,1,2,3] and heard[3].certainty<heard[2].certainty and heard[3].source==7 and is_equal_approx(heard[3].certainty,0.512),"a rumor crosses three villages, weaker each time, naming its last teller")
+	check(sim.npcs.filter(func(n): return not Society.belief(n,sim.deeds).is_empty()).size()==6,"and only those who saw or heard it know")
+
+func economy() -> void:
+	var sim=village()
+	var elara: Dictionary=sim.npcs[0]
+	var bram: Dictionary=sim.npcs[1]
+	var coins: int=sim.total("gold")
+	sim.markets[0].food=0
+	elara.goods=1
+	elara.food=12
+	var before: int=elara.gold
+	sim.apply(elara,"work")
+	check(sim.markets[0].food==3 and elara.gold==before+3 and sim.total("gold")==coins,"the market pays a farmer for the harvest with its own coins")
+	sim.markets[0].gold=0
+	sim.apply(elara,"work")
+	check(sim.markets[0].food==3 and elara.food==12,"a market without coins buys nothing")
+	elara.goods=0
+	sim.markets[0].gold=30
+	sim.apply(elara,"work")
+	check(sim.markets[0].food==4,"a farmer without a tool harvests little")
+	coins=sim.total("gold")
+	var stock: int=sim.markets[0].goods
+	sim.apply(elara,"trade")
+	check(elara.goods==1 and sim.markets[0].goods==stock-1 and sim.total("gold")==coins,"and can buy one that a neighbor made")
+	bram.goods=0
+	before=bram.gold
+	sim.apply(bram,"work")
+	check(bram.goods==1 and bram.gold==before,"other work makes goods, not coins")
+	sim.markets[0].goods=sim.GOODS_WANTED
+	check(not sim.can_sell(bram),"a market with enough goods buys no more")
+	bram.merge({"food":0,"gold":0,"goods":0,"reserve":30.0,"hunger":0.7},true)
+	var found:=0
+	for i in 100:
+		bram.food=0
+		sim.apply(bram,"work")
+		found+=bram.food
+	check(found>20 and found<60 and sim.ledger.food_made>=found,"the hungry and jobless can forage, with mixed luck (%d of 100)" % found)
+	sim=village()
+	sim.society.current_goal(sim.npcs[0])
+	sim.npcs[0].goal.day=1
+	sim.day=9
+	check(sim.society.current_goal(sim.npcs[0]).day==9,"a goal out of reach is given up in time")
+	# A neighbor who keeps walking is still caught up with.
+	sim=errand_scene()
+	sim.npcs[2].pos=sim.npcs[0].pos+Vector2(100,0)
+	sim.npcs[0].target=sim.npcs[0].pos
+	sim.pursue(sim.npcs[0])
+	check(sim.npcs[0].target.distance_to(sim.npcs[2].pos)<20,"someone on an errand follows a neighbor who walks off")
 
 func saves() -> void:
 	var sim=village()

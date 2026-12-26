@@ -501,7 +501,7 @@ func llm_answer(id: int,a: String,line: String) -> void:
 		if to_player: flash(n.name+" has more urgent needs right now.")
 		return
 	var depth: int=0 if event.is_empty() else int(event.depth)+1
-	announce(n,sim.npc_speak(n,line,"talk",depth,false,to_player),to_player)
+	announce(n,sim.npc_speak(n,line,"talk",depth,false,to_player),to_player," with a stock phrase" if llm.replaced else "")
 
 func llm_fail(reason: String) -> void:
 	update_llm_button()
