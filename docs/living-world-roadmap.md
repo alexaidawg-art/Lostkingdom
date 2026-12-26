@@ -59,6 +59,7 @@ Known limits:
 - **Markets:** buy and sell rations and tools from real stock, limited by the market's coins and room. Draughts and the inn are services, so only coins move.
 - **Villagers:** buy a spare ration (friends pay less, mistrusted people more, enemies are refused), give a tool, steal a ration, or give one back.
 - **Consequences:** witnesses, gossip, grudges, accusations and lasting memory treat the Traveler like anyone else, including being suspected of a theft they did not commit.
+- **Goodwill:** talking helps once a day and never mends a grudge; giving food back and gifts do.
 - **Kinder choices:** the LLM is not offered chatting when giving food to a starving neighbor is a comparable option.
 
 Known limits:

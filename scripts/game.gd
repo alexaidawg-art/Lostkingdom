@@ -99,6 +99,7 @@ func _ready() -> void:
 	llm=LocalLLM.new()
 	add_child(llm)
 	llm.answered.connect(llm_answer)
+	llm.price_now=func(id: int) -> int: return sim.society.price_for_traveler(sim.npcs[id]) if sim.society.sells_to_traveler(sim.npcs[id]) else 0
 	llm.failed.connect(llm_fail)
 	make_enemies()
 	build_hud()
@@ -428,7 +429,7 @@ func ask_npc() -> void:
 	if listener<0:
 		flash("They heard you, but are attending to urgent needs.")
 		return
-	sim.npcs[listener].affinity=mini(30,int(sim.npcs[listener].affinity)+1)
+	sim.acquaint(sim.npcs[listener])
 	player_requests.append({"id":listener,"event":event})
 	# On a slow phone, answer the oldest question simply rather than dropping it.
 	if player_requests.size()>MAX_PLAYER_REQUESTS:

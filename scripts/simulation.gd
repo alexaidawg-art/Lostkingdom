@@ -54,7 +54,7 @@ func _init() -> void:
 		for j in 3:
 			var p: Vector2=Realm.VILLAGES[i].pos+Vector2.from_angle(j*TAU/3)*45
 			var id := i*3+j
-			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"past":[],"past_deed":0,"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
+			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"past":[],"past_deed":0,"met_day":0,"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
 	record("The six settlements wake beneath Aurel Crown.")
 
 func record(line: String) -> void:
@@ -461,9 +461,15 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 		record(n.name+" chose "+a+" in "+Realm.VILLAGES[village].name+".")
 	return true
 
+# Talking builds a little goodwill once a day. Words alone do not mend a grudge.
+func acquaint(n: Dictionary) -> void:
+	if n.met_day==day or Society.feel(n,Society.TRAVELER,"grudge")>=4.0: return
+	n.met_day=day
+	n.affinity=mini(30,n.affinity+1)
+
 func player_visit(n: Dictionary, message: String="") -> String:
 	if not n.alive: return "Their story has ended."
-	n.affinity=mini(30,n.affinity+1)
+	acquaint(n)
 	remember(n,"Met the traveler"+(": "+message.left(120) if not message.is_empty() else "."))
 	record(n.name+" spoke with the traveler.")
 	return mind.speak(context(n),n.action)

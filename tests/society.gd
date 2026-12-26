@@ -668,6 +668,12 @@ func traveler() -> void:
 	sim.traveler.goods=1
 	sim.society.traveler_gives_tool(elara)
 	check(elara.goods==1 and Society.feel(elara,Society.TRAVELER,"gratitude")>=4,"a gift of a tool is put to use, and earns gratitude")
+	check(Society.tie(elara,Society.TRAVELER,"tool")==1,"and is counted for good")
+	var fresh=village()
+	fresh.traveler.goods=1
+	fresh.society.traveler_gives_tool(fresh.npcs[1])
+	fresh.npcs[1].memory.clear()
+	check("The Traveler has given you a tool." in fresh.society.inner_state(fresh.npcs[1]).facts,"and recalled when nothing else matters more")
 
 	# Theft in the open.
 	sim=village()
@@ -688,6 +694,26 @@ func traveler() -> void:
 		n.action="work"
 	sim.apply(bram,"socialize")
 	check(sim.npcs[3].facts.any(func(fact): return fact.actor==Society.TRAVELER and fact.hops==1),"word of it reaches another village")
+	# Making peace takes more than words.
+	sim=village()
+	elara=sim.npcs[0]
+	elara.food=10
+	sim.traveler.food=1
+	sim.place_traveler(elara.pos+Vector2(-20,0))
+	sim.society.traveler_steals(elara)
+	var low: float=sim.society.opinion(elara,Society.TRAVELER)
+	for i in 40:
+		sim.player_visit(elara)
+		sim.day+=1
+	check(sim.society.opinion(elara,Society.TRAVELER)==low and not sim.society.sells_to_traveler(elara),"visiting again and again does not mend a grudge")
+	elara.action="rest"
+	check(sim.society.traveler_returns(elara) and Society.feel(elara,Society.TRAVELER,"grudge")<=2.0 and Society.tie(elara,Society.TRAVELER,"return")==1 and sim.society.sells_to_traveler(elara),"giving it back does, even while they rest")
+	var bond: int=elara.affinity
+	for i in 5: sim.player_visit(elara)
+	check(elara.affinity==bond+1,"talking earns goodwill once a day")
+	sim.day+=1
+	sim.player_visit(elara)
+	check(elara.affinity==bond+2,"and again the next day")
 	# Theft in the dark.
 	sim=village()
 	for id in 3: sim.npcs[id].action="rest"

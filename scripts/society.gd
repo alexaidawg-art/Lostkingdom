@@ -9,7 +9,7 @@ const ANYONE:=-3
 const VERBS := ["ask","steal","give","confront"] # Actions done to a particular person.
 const FEELINGS := ["trust","gratitude","fear","grudge"] # Friendship is npc.relations (npc.affinity for the Traveler).
 const KINDS := ["theft","gift","repayment","refusal","return"]
-const TIES := ["theft","gift","repayment","refusal","return","trade"] # What lasting memory counts.
+const TIES := ["theft","gift","repayment","refusal","return","trade","tool"] # What lasting memory counts.
 const GOALS := ["store","save","explore","befriend"]
 const REACH:=48.0
 const SIGHT:=150.0
@@ -171,7 +171,7 @@ static func tally(n: Dictionary,fact: Dictionary,change: int) -> void:
 func history(n: Dictionary,who: int,kind: String) -> String:
 	var times:=tie(n,who,kind)
 	var often: String="" if times==1 else (" twice" if times==2 else " %d times" % times)
-	var did: String={"theft":"has taken food from you","gift":"has given you food","repayment":"has repaid you with food","return":"has given back what they took from you","refusal":"has refused you food","trade":"has traded with you"}[kind]
+	var did: String={"theft":"has taken food from you","gift":"has given you food","repayment":"has repaid you with food","return":"has given back what they took from you","refusal":"has refused you food","trade":"has traded with you","tool":"has given you a tool"}[kind]
 	return "%s %s%s." % [capital(name_of(who)),did,often]
 
 # Listeners take in a spoken belief. Each retelling is less certain, more so from someone mistrusted.
@@ -504,6 +504,7 @@ func traveler_gives_tool(n: Dictionary) -> bool:
 	if not transfer(sim.traveler,n,"goods",1): return false
 	adjust(n,TRAVELER,"trust",2.0)
 	adjust(n,TRAVELER,"gratitude",4.0 if n.role=="farmer" else 2.0)
+	tally(n,{"actor":TRAVELER,"kind":"tool"},1)
 	sim.remember(n,"The traveler gave me a tool.")
 	sim.record("The traveler gave a tool to %s." % n.name)
 	return true
@@ -544,7 +545,7 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 	# Someone mentioned by name brings back what they did, even if the details are long forgotten.
 	for key in n.ties:
 		if not mentioned.containsn(name_of(int(key)).trim_prefix("the ")): continue
-		for kind in ["theft","gift","trade"]:
+		for kind in ["theft","gift","tool","trade"]:
 			if tie(n,int(key),kind)>0 and not ranked.any(func(fact): return fact.actor==int(key) and fact.kind==kind and fact.victim==n.id):
 				facts.append(history(n,int(key),kind))
 	for fact in ranked:
@@ -558,7 +559,7 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 		else: facts.append(recalled(n,fact))
 	# With room to spare, the oldest kindnesses and wrongs still count.
 	for key in n.ties:
-		for kind in ["theft","gift"]:
+		for kind in ["theft","gift","tool"]:
 			if facts.size()<3 and tie(n,int(key),kind)>0 and not n.facts.any(func(fact): return fact.actor==int(key) and fact.kind==kind and fact.victim==n.id) and not facts.has(history(n,int(key),kind)): facts.append(history(n,int(key),kind))
 	facts=facts.slice(0,3)
 	var goal:=current_goal(n)
@@ -592,6 +593,7 @@ func attitudes(n: Dictionary) -> Array:
 static func migrate(n: Dictionary,deeds: int) -> void:
 	# Earlier versions did not keep these, so anything up to now may already have been counted.
 	if not n.has("past_deed"): n.past_deed=deeds
+	if not n.has("met_day"): n.met_day=0
 	for key in [["bonds",{}],["facts",[]],["goal",{}],["past",[]]]:
 		if not n.has(key[0]): n[key[0]]=key[1]
 	if n.has("ties"): return
