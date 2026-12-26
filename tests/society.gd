@@ -334,6 +334,13 @@ func errands() -> void:
 
 func late_answers() -> void:
 	var sim=village()
+	var kind: Dictionary=sim.npcs[1]
+	kind.food=4
+	check(sim.society.shortlist(kind).has("socialize"),"a sociable villager may chat")
+	starve(sim.npcs[2])
+	kind.relations["2"]=8
+	check(sim.society.shortlist(kind).has("give") and not sim.society.shortlist(kind).has("socialize") and not sim.propose_llm(1,"socialize"),"but not instead of helping a starving friend")
+	sim=village()
 	var elara: Dictionary=sim.npcs[0]
 	elara.reserve=85.0
 	check(not sim.society.shortlist(elara).has("travel") and not offer(sim,0,"travel").is_empty() and not sim.propose_llm(0,"travel"),"a possible but much worse option is refused")

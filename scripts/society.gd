@@ -353,6 +353,8 @@ func comparable(n: Dictionary,options: Array) -> Array:
 	var result: Array=[]
 	for option in options:
 		if result.size()>=3 or option.score<options[0].score-COMPARABLE: break
+		# Qwen3 would rather chat than help. With someone starving nearby, chatting is not an option.
+		if option.verb=="socialize" and options.any(func(other): return other.verb=="give" and other.score>=options[0].score-COMPARABLE): continue
 		if result.all(func(other): return other.verb!=option.verb): result.append(option)
 		if n.reserve<STARVING: break
 	return result
