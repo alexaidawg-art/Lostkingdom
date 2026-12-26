@@ -19,6 +19,7 @@ var native_supported := false
 var request: HTTPRequest
 var pending_id := -1
 var pending_allowed: Array = []
+const LOOSE:=["a","an","the","my","your","his","her","their","our","and","or","but","to","of","with","for","from","in","on","at","by","both","so","because","that","if","as","is","am","are","have","will"]
 var replaced:=false # The last reply made a promise and was swapped for a stock line.
 var pending_words := ""
 var native_engine: Object
@@ -175,6 +176,15 @@ static func promises(reply: String) -> bool:
 	var text:=reply.replace("\u2019","'")
 	return RegEx.create_from_string("(?i)\\b(?:i|we)(?:\\s+(?:can|will|could|shall|would|am going to|are going to)|'ll|'d)\\s+(?!not\\b|never\\b)(?:\\w+\\s+){0,2}?(?:lend|loan|give|sell|share|spare|pay|bring|buy|trade|follow|join|guide|take|protect|help|come|go|travel|walk|meet)\\b[^.?!]*\\byou\\b|\\b(?:here (?:is|are)|take (?:this|these|my|some))\\b[^.?!]*\\b(?:gold|coins?|money|food|rations?|bread)\\b").search(text)!=null
 
+# A reply that ran into the twelve-word limit can stop at "with the." Drop the loose end.
+static func tidy(reply: String) -> String:
+	var words: PackedStringArray=reply.strip_edges().split(" ",false)
+	if words.size()<12: return reply
+	var kept:=words.size()
+	while kept>4 and words[kept-1].trim_suffix(".").to_lower() in LOOSE: kept-=1
+	if kept==words.size(): return reply
+	return " ".join(words.slice(0,kept)).rstrip(",;:")+"."
+
 static func honest_reply(heard: String) -> String:
 	var wanted:=requested(heard)
 	return "I cannot promise you that." if wanted=="" else "I have no %s to spare for you." % wanted
@@ -287,6 +297,7 @@ func deliver(data: Dictionary) -> void:
 	if question_echo(pending_words,data.dialogue):
 		fail_soft("Local model repeated the question instead of answering.")
 		return
+	data.dialogue=tidy(data.dialogue)
 	# The choice of action still stands; only the empty promise is replaced.
 	replaced=promises(data.dialogue)
 	if replaced: data.dialogue=honest_reply(pending_words)

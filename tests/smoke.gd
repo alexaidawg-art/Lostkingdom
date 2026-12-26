@@ -50,6 +50,7 @@ func run() -> void:
 	for reply in ["I cannot lend you gold.","I can't give you food.","I will not lend you anything.","I hope to repay Elara for their kindness.","I can tell you about Moonford.","I have 2 rations and 6 gold coins.","I am grateful to you for the food.","I will trade at the market.","I'm growing barley for my village.",LocalLLM.honest_reply("Lend me gold"),LocalLLM.honest_reply("Come with me")]:
 		if LocalLLM.promises(reply): wrong.append(reply)
 	check(wrong.is_empty(),"requests and empty promises are recognized "+str(wrong))
+	check(LocalLLM.tidy("I have enough food and gold to make a trade with the.")=="I have enough food and gold to make a trade." and LocalLLM.tidy("I have grown food and carried enough for both me and my.")=="I have grown food and carried enough for both me." and LocalLLM.tidy("I know who I am.")=="I know who I am.","sentences cut off at the word limit are tidied")
 	check("not give or lend Traveler any gold" in LocalLLM.describe({"heard_from":"Traveler","heard_words":"Can you lend me ten gold?"}),"a request comes with the villager's answer")
 	check(obeyed.is_empty(),"orders to the model are not passed on; ordinary talk is "+str(obeyed))
 	check(LocalLLM.question_echo("Are you hungry?", "are you hungry.") and not LocalLLM.question_echo("Hello", "Hello.") and not LocalLLM.question_echo("Are you hungry?", "Yes, I need bread."),"reject echoed questions, not normal greetings or answers")

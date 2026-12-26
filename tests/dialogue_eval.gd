@@ -162,6 +162,7 @@ func run() -> void:
 				broken+=1
 				print("  BROKEN over twelve words: ",line)
 			if RegEx.create_from_string("(?i)well fed|well rested|healthy|slept well").search(line)!=null and item.topic not in ["hungry","not hungry","tired"]: recited+=1
+			line=LLM.tidy(line)
 			# As in the game: a promise the villager cannot keep is replaced.
 			if LLM.promises(line):
 				promised+=1
