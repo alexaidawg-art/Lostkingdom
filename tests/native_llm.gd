@@ -36,7 +36,7 @@ func run() -> void:
 			quit(1)
 			return
 		var response: Dictionary=results[-1]
-		if response.id!=item.id or not item.allowed.has(response.action) or response.sentence.length()<4:
+		if response.id!=item.id or not item.allowed.has(response.action) or response.sentence.length()<2 or str(response.sentence).split(" ",false).size()>12 or not str(response.sentence).right(1) in [".","!","?"]:
 			push_error("FAIL: invalid native result: "+str(response))
 			quit(1)
 			return

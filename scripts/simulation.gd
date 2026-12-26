@@ -1,6 +1,9 @@
 extends RefCounted
 const Realm = preload("res://scripts/realm.gd")
 const Mind = preload("res://scripts/mind.gd")
+const Speech = preload("res://scripts/speech.gd")
+var speech=Speech.new()
+var speech_terrain
 var mind = Mind.new()
 var npcs: Array[Dictionary] = []
 var markets: Array[Dictionary] = []
@@ -36,8 +39,47 @@ func record(line: String) -> void:
 	if journal.size()>40: journal.pop_back()
 
 func remember(n: Dictionary, event: String) -> void:
+	# A repeat refreshes the existing memory instead of crowding out others.
+	n.memory.erase(event)
 	n.memory.push_front(event)
-	if n.memory.size()>10: n.memory.pop_back()
+	if n.memory.size()<=20: return
+	# Forget the oldest of the least important memories first.
+	var drop: int=n.memory.size()-1
+	for i in range(n.memory.size()-1,0,-1):
+		if importance(n.memory[i])<importance(n.memory[drop]): drop=i
+	n.memory.remove_at(drop)
+
+# 0 routine, 1 things heard or experienced, 2 what the player did for this villager.
+static func importance(event: String) -> int:
+	if event.begins_with("The traveler gave"): return 2
+	for routine in ["Spoke near ","Set out toward ","Met the traveler."]:
+		if event.begins_with(routine): return 0
+	return 1
+
+# The most important memories, newest first within each level.
+static func salient(memory: Array, count: int) -> Array:
+	var result: Array=[]
+	for level in [2,1,0]:
+		for event in memory:
+			if result.size()>=count: return result
+			if str(event).begins_with("Local model:"): continue
+			if importance(str(event))==level: result.append(str(event))
+	return result
+
+# Only actual listeners write a memory; words are attributed to the speaker, not treated as facts.
+func speak(speaker: int, name: String, origin: Vector2, line: String, volume: String="talk", depth: int=0, small_talk: bool=false, reply: bool=false) -> Dictionary:
+	var event: Dictionary=speech.publish(speaker,name,origin,line,volume,npcs,speech_terrain,depth,reply)
+	if event.is_empty(): return {}
+	# Stock phrases are heard and can be answered, but are not worth remembering.
+	if small_talk: return event
+	for id in event.listeners:
+		var listener: Dictionary=npcs[id]
+		remember(listener,"Heard %s: %s" % [name,event.text])
+	return event
+
+func npc_speak(n: Dictionary,line: String,volume: String="talk",depth: int=0,small_talk: bool=false,reply: bool=false) -> Dictionary:
+	if not n.alive: return {}
+	return speak(int(n.id),n.name,n.pos,line,volume,depth,small_talk,reply)
 
 func food_price(village: int) -> int:
 	var stock: int=markets[village].food
@@ -49,6 +91,8 @@ func context(n: Dictionary, danger: bool=false) -> Array:
 	return [float(n.hunger)>.57,float(n.fatigue)>.68 and not critical,(hour<6.0 or hour>=21.0) and not critical,danger,int(n.food)>0,int(n.goods)>0 and market.gold>0,int(n.gold)>=food_price(int(n.village)) and market.food>0,n.social,n.explore,n.home!=n.village]
 
 func advance(delta: float, enemies: Array, terrain) -> void:
+	speech_terrain=terrain
+	speech.tick(delta)
 	hour += delta/18.0
 	if hour>=24:
 		day+=1
@@ -232,9 +276,17 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 				var side: Vector2=n.pos-best.pos
 				n.target=best.pos+(side.normalized()*18 if side.length()>1 else Vector2(18,8))
 				var key:=str(best.id)
-				n.relations[key]=mini(20,int(n.relations.get(key,0))+1)
-				remember(n,"Shared news with "+best.name+".")
-				remember(best,n.name+" shared news with me.")
+				if speech.hearable(n.pos,best.pos,"talk",speech_terrain):
+					n.relations[key]=mini(20,int(n.relations.get(key,0))+1)
+					# Sharing news is an actual local event, not a remote memory write.
+					if not speech.peek(int(n.id)).is_empty() and speech.peek(int(n.id)).depth<Speech.MAX_DEPTH:
+						var heard: Dictionary=speech.peek(int(n.id))
+						if heard.speaker!=best.id and heard.speaker!=n.id:
+							var relayed: Dictionary=npc_speak(n,"I heard "+str(heard.name)+": "+str(heard.text),"talk",int(heard.depth)+1)
+							if not relayed.is_empty(): speech.consume(int(n.id),int(heard.id))
+					else:
+						npc_speak(n,mind.speak(context(n),n.action),"talk",0,true)
+					remember(n,"Spoke near "+best.name+".")
 		"travel":
 			var next: int=(village+1+rng.randi_range(0,4))%Realm.VILLAGES.size()
 			if n.reserve<25 and n.food==0:
@@ -310,6 +362,7 @@ func restore(data: Dictionary) -> bool:
 	markets=new_markets
 	detours.clear()
 	llm_proposals.clear()
+	speech.clear()
 	journal.clear()
 	for entry in entries: journal.append(str(entry))
 	day=int(data.get("day",1))

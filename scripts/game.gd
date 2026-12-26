@@ -3,6 +3,7 @@ const Realm=preload("res://scripts/realm.gd")
 const Terrain=preload("res://scripts/terrain.gd")
 const Simulation=preload("res://scripts/simulation.gd")
 const LocalLLM=preload("res://scripts/local_llm.gd")
+const Speech=preload("res://scripts/speech.gd")
 const MapView=preload("res://scripts/map_view.gd")
 const SAVE_PATH="user://lost_kingdom_v1.json"
 const MAX_HP=100
@@ -10,6 +11,12 @@ var terrain
 var sim=Simulation.new()
 var llm
 var llm_cursor := 0
+var speech_volume: String="talk"
+var speech_volume_button: Button
+# Player questions waiting for the shared model, oldest first.
+const MAX_PLAYER_REQUESTS:=4
+var player_requests: Array[Dictionary]=[]
+var active_speech: Dictionary={}
 var player:=Realm.SPAWN
 var camera: Camera2D
 var hp:=100
@@ -64,6 +71,7 @@ func _ready() -> void:
 	terrain=Terrain.new()
 	add_child(terrain)
 	terrain.z_index=-2
+	sim.speech_terrain=terrain
 	day_tint=CanvasModulate.new()
 	add_child(day_tint)
 	camera=Camera2D.new()
@@ -120,14 +128,10 @@ func _physics_process(delta: float) -> void:
 		update_enemies(delta)
 		sim.advance(delta,enemies,terrain)
 		online_timer+=delta
-		if llm.enabled and online_timer>18 and not llm.busy and not llm.cooling_down():
+		dispatch_player_request()
+		if player_requests.is_empty() and llm.enabled and online_timer>18 and not llm.busy and not llm.cooling_down():
 			online_timer=0
-			for i in sim.npcs.size():
-				var n: Dictionary=sim.npcs[llm_cursor]
-				llm_cursor=(llm_cursor+1)%sim.npcs.size()
-				if n.alive:
-					llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos))
-					break
+			background_thought()
 		autosave+=delta
 		if autosave>30:
 			autosave=0
@@ -142,6 +146,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and not chat_input.has_focus():
 		match event.physical_keycode:
 			KEY_E: interact()
+			KEY_T: open_speech()
 			KEY_R: heal()
 			KEY_M: show_map()
 			KEY_J: show_journal()
@@ -259,7 +264,7 @@ func nearest_npc() -> int:
 	for n in sim.npcs:
 		if not n.alive: continue
 		var d: float=player.distance_to(n.pos)
-		if d<dist:
+		if d<dist and sim.speech.hearable(player,n.pos,"talk",terrain):
 			nearest=int(n.id)
 			dist=d
 	return nearest
@@ -280,6 +285,7 @@ func interact() -> void:
 		open_panel("dialogue",n.name+"  •  "+n.role.capitalize(),npc_details(n,line))
 		chat_input.show()
 		ask_button.show()
+		speech_volume_button.show()
 		llm_button.show()
 		give_button.show()
 		update_llm_button()
@@ -339,44 +345,156 @@ func give_food() -> void:
 		flash("Gave a ration to "+n.name+".")
 
 func npc_details(n: Dictionary,line: String) -> String:
-	var memory: String="No memories yet." if n.memory.is_empty() else "\n".join(n.memory.slice(0,3))
+	var memory: String="No memories yet." if n.memory.is_empty() else "\n".join(n.memory.slice(0,5))
 	return "“"+line+"”\n\nGoal: "+n.action.capitalize()+"    Food: "+str(n.food)+"    Gold: "+str(n.gold)+"    Bond: "+str(n.affinity)+"\nEnergy: "+str(int(n.reserve))+"/100    Vitality: "+str(int(n.vitality))+"/100\n\nRecent memories\n"+memory
 
+func open_speech() -> void:
+	if modal!="": return
+	selected_npc=-1
+	open_panel("speech","Speak nearby","Your words become a bubble for three seconds. Only people close enough can hear and reply. Change the volume to whisper, talk or shout.")
+	chat_input.show()
+	ask_button.show()
+	speech_volume_button.show()
+	llm_button.show()
+	update_llm_button()
+
+func cycle_volume() -> void:
+	var modes:=["whisper","talk","shout"]
+	speech_volume=modes[(modes.find(speech_volume)+1)%modes.size()]
+	speech_volume_button.text=speech_volume.capitalize()
+
 func ask_npc() -> void:
-	if selected_npc<0 or modal!="dialogue": return
-	var n: Dictionary=sim.npcs[selected_npc]
-	var msg:=chat_input.text.strip_edges()
+	if modal not in ["dialogue","speech"]: return
+	var msg: String=Speech.clean(chat_input.text)
 	if msg.is_empty(): return
+	var preferred:=selected_npc
 	chat_input.clear()
 	chat_input.release_focus()
-	var line: String=sim.player_visit(n,msg)
-	info_text.text=npc_details(n,line)
-	if llm.enabled:
-		if llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos),msg,true):
-			flash("Local LLM thinking…")
-		else: flash("Local model busy; embedded reply shown.")
-	else: flash("Embedded model uses world state, not free-text understanding.")
+	var event: Dictionary=sim.speak(-1,"Traveler",player,msg,speech_volume)
+	close_modal()
+	if event.is_empty() or event.listeners.is_empty():
+		flash("Nobody nearby heard you.")
+		return
+	# Choose one actual listener, not a global target. Hungry NPCs may ignore the message.
+	var listener:=-1
+	var distance:=INF
+	for id in event.listeners:
+		var n: Dictionary=sim.npcs[id]
+		if n.reserve<24 or n.action=="shelter": continue
+		var d: float=player.distance_squared_to(n.pos)
+		if id==preferred: d=-1
+		if d<distance:
+			listener=id
+			distance=d
+	if listener<0:
+		flash("They heard you, but are attending to urgent needs.")
+		return
+	sim.npcs[listener].affinity=mini(30,int(sim.npcs[listener].affinity)+1)
+	player_requests.append({"id":listener,"event":event})
+	# On a slow phone, answer the oldest question simply rather than dropping it.
+	if player_requests.size()>MAX_PLAYER_REQUESTS:
+		var oldest: Dictionary=player_requests.pop_front()
+		simple_reply(sim.npcs[oldest.id],oldest.event)
+	dispatch_player_request()
+
+func perception(n: Dictionary,event: Dictionary) -> Dictionary:
+	var nearby: Array=[]
+	for other in sim.npcs:
+		if other.alive and other.id!=n.id and sim.speech.hearable(n.pos,other.pos,"talk",terrain):
+			nearby.append(str(other.name)+" ("+str(other.role)+")")
+			if nearby.size()>=3: break
+	return {"speaker":event.get("name",""),"nearby":nearby}
+
+func start_thought(n: Dictionary,event: Dictionary,urgent: bool=false) -> bool:
+	active_speech={}
+	if not event.is_empty() and event.depth>=Speech.MAX_DEPTH: return false
+	var heard: String=event.get("text","")
+	if not llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos),heard,urgent,perception(n,event)): return false
+	active_speech=event.duplicate()
+	if not event.is_empty(): sim.speech.consume(int(n.id),int(event.id))
+	return true
+
+func dispatch_player_request() -> void:
+	if player_requests.is_empty() or llm.busy: return
+	var item: Dictionary=player_requests.pop_front()
+	var n: Dictionary=sim.npcs[item.id]
+	var event: Dictionary=item.event
+	if unable_to_reply(n): return
+	if llm.enabled and start_thought(n,event,true):
+		flash(n.name+" is thinking…")
+		return
+	simple_reply(n,event)
+
+# Says why, so the player is not left waiting for an answer that will never come.
+func unable_to_reply(n: Dictionary) -> bool:
+	if n.alive and n.reserve>=24 and n.action!="shelter": return false
+	flash(n.name+(" has more urgent needs right now." if n.alive else " can no longer answer."))
+	return true
+
+# Stock reply for when the model is off or fails. Uses the same local speech system.
+func simple_reply(n: Dictionary,event: Dictionary) -> void:
+	sim.speech.consume(int(n.id),int(event.id))
+	if unable_to_reply(n): return
+	announce(n,sim.npc_speak(n,sim.mind.speak(sim.context(n),n.action),"talk",int(event.depth)+1,true,true),true)
+
+func announce(n: Dictionary,spoken: Dictionary,to_player: bool) -> void:
+	if spoken.is_empty(): return
+	if sim.speech.hearable(n.pos,player,"talk",terrain):
+		if selected_npc==int(n.id) and modal=="dialogue": info_text.text=npc_details(n,spoken.text)
+		flash(n.name+" replied nearby.")
+	elif to_player: flash(n.name+" answered, but is out of earshot.")
+
+func background_thought() -> void:
+	# Heard speech has priority over idle thoughts; a rotating scan gives villagers fair access.
+	for prefer_heard in [true,false]:
+		for offset in sim.npcs.size():
+			var idx: int=(llm_cursor+offset)%sim.npcs.size()
+			var n: Dictionary=sim.npcs[idx]
+			if not n.alive: continue
+			var event: Dictionary=sim.speech.peek(int(n.id))
+			if not event.is_empty() and event.depth>=Speech.MAX_DEPTH:
+				sim.speech.consume(int(n.id),int(event.id))
+				event={}
+			if prefer_heard and (event.is_empty() or n.reserve<24 or n.action=="shelter"): continue
+			if not prefer_heard: event={}
+			if start_thought(n,event):
+				llm_cursor=(idx+1)%sim.npcs.size()
+			return
 
 func llm_answer(id: int,a: String,line: String) -> void:
+	var event:=active_speech
+	active_speech={}
 	if id<0 or id>=sim.npcs.size(): return
 	var n: Dictionary=sim.npcs[id]
 	if not n.alive: return
-	# Revalidate at application time: local model cannot override urgent needs or invent actions.
 	var danger:=false
 	for e in enemies:
 		if e.hp>0 and n.pos.distance_to(e.pos)<145: danger=true
 	if not danger: sim.propose_llm(id,a)
-	sim.remember(n,"Local model: "+line)
-	if selected_npc==id and modal=="dialogue": info_text.text=npc_details(n,line)
-	flash(n.name+" replied using local LLM.")
+	# A delayed answer is spoken where the NPC actually is; never inject it into a distant player panel.
+	var to_player: bool=event.get("speaker",0)==-1
+	if danger or n.reserve<24:
+		if to_player: flash(n.name+" has more urgent needs right now.")
+		return
+	var depth: int=0 if event.is_empty() else int(event.depth)+1
+	# Villagers drop stale small talk, but the player gets an answer however slow the phone is.
+	if not event.is_empty() and not to_player and float(event.heard_until)<=sim.speech.time: return
+	announce(n,sim.npc_speak(n,line,"talk",depth,false,to_player),to_player)
 
 func llm_fail(reason: String) -> void:
 	update_llm_button()
-	# Announce once; repeated background retries stay quiet unless the player is waiting on one.
 	if not llm.enabled or llm.failure_streak<=1 or modal=="dialogue": flash(reason)
+	answer_pending_player()
+
+# The model will not answer the question in progress, so give the simple reply instead.
+func answer_pending_player() -> void:
+	var event:=active_speech
+	active_speech={}
+	if event.get("speaker",0)==-1 and llm.pending_id>=0 and llm.pending_id<sim.npcs.size(): simple_reply(sim.npcs[llm.pending_id],event)
 
 func toggle_llm() -> void:
 	llm.set_enabled(not llm.enabled)
+	if not llm.enabled: answer_pending_player()
 	update_llm_button()
 	flash(("On-device native LLM enabled." if llm.native_supported else "Local endpoint 127.0.0.1:8080 enabled.") if llm.enabled else "Embedded model active.")
 
@@ -411,6 +529,7 @@ func show_journal() -> void:
 	var living:=0
 	for n in sim.npcs:
 		if n.alive: living+=1
+	brain+=" • %d local utterances" % sim.speech.transmissions
 	var average:=float(sim.mind.elapsed_usec)/maxi(1,sim.mind.decisions)/1000.0
 	open_panel("journal","Living world journal","%s • %d alive / %d • %d decisions • %.2f ms\n\n%s" % [brain,living,sim.npcs.size(),sim.total_actions,average,"\n".join(sim.journal.slice(0,9))])
 	llm_button.show()
@@ -430,6 +549,7 @@ func open_panel(kind: String,title_text: String,body: String) -> void:
 	chat_input.hide()
 	ask_button.hide()
 	llm_button.hide()
+	speech_volume_button.hide()
 	give_button.hide()
 	buy_food_button.hide()
 	buy_draught_button.hide()
@@ -608,6 +728,7 @@ func build_hud() -> void:
 	label(Rect2(15,5,350,24),objective,"THE CROWN SEAL",15,Color("#d4b986"))
 	quest=label(Rect2(15,30,355,42),objective,"",17)
 	quest.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	button(Rect2(384,98,124,39),hud,"Speak / T" if not OS.has_feature("mobile") else "Speak",open_speech)
 	var toast:=panel(Rect2(260,142,632,52),hud)
 	notice=label(Rect2(10,7,612,38),toast,"",16,Color("#f6deb4"))
 	notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -641,7 +762,8 @@ func build_hud() -> void:
 	joystick_visual.draw.connect(draw_joystick)
 	info_panel=panel(Rect2(210,115,732,410),hud,true)
 	info_panel.mouse_filter=Control.MOUSE_FILTER_STOP
-	info_title=label(Rect2(22,12,614,36),info_panel,"",26,Color("#f3d9a4"))
+	info_title=label(Rect2(22,12,478,36),info_panel,"",26,Color("#f3d9a4"))
+	speech_volume_button=button(Rect2(503,12,130,43),info_panel,"Talk",cycle_volume)
 	button(Rect2(642,12,70,43),info_panel,"Close",close_modal)
 	info_text=RichTextLabel.new()
 	info_text.position=Vector2(23,64)
@@ -659,12 +781,12 @@ func build_hud() -> void:
 	chat_input=LineEdit.new()
 	chat_input.position=Vector2(20,352)
 	chat_input.size=Vector2(327,45)
-	chat_input.placeholder_text="Say something to remember…"
-	chat_input.max_length=160
+	chat_input.placeholder_text="Say up to 12 words…"
+	chat_input.max_length=120
 	chat_input.add_theme_font_size_override("font_size",16)
 	chat_input.text_submitted.connect(func(_msg): ask_npc())
 	info_panel.add_child(chat_input)
-	ask_button=button(Rect2(353,352,68,45),info_panel,"Ask",ask_npc,true)
+	ask_button=button(Rect2(353,352,68,45),info_panel,"Say",ask_npc,true)
 	give_button=button(Rect2(429,352,146,45),info_panel,"Give ration",give_food,true)
 	llm_button=button(Rect2(583,352,129,45),info_panel,"GGUF: OFF",toggle_llm)
 	llm_button.add_theme_font_size_override("font_size",14)
@@ -678,6 +800,7 @@ func build_hud() -> void:
 	chat_input.hide()
 	ask_button.hide()
 	llm_button.hide()
+	speech_volume_button.hide()
 
 func draw_joystick() -> void:
 	var c:=Vector2(90,90)
@@ -750,6 +873,34 @@ func _draw() -> void:
 		var a:=face.angle()
 		draw_arc(player,45,a-1.45,a+1.45,18,Color("#fff0ba"),8,true)
 		draw_arc(player,56,a-1.2,a+1.2,16,Color(.98,.75,.38,.42),3,true)
+
+	# Speech bubbles last three game seconds and fade; nameplates remain below them.
+	for speaker in sim.speech.bubbles:
+		var event: Dictionary=sim.speech.bubbles[speaker]
+		var p: Vector2=player if speaker==-1 else sim.npcs[speaker].pos
+		if speaker!=-1 and not sim.speech.hearable(event.origin,player,event.volume,terrain): continue
+		draw_speech(p,event)
+
+func draw_speech(p: Vector2,event: Dictionary) -> void:
+	var lines: Array[String]=[]
+	var current:=""
+	for word in str(event.text).split(" ",false):
+		var next: String=word if current.is_empty() else current+" "+word
+		if font.get_string_size(next,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x>195 and not current.is_empty():
+			lines.append(current)
+			current=word
+		else: current=next
+	if not current.is_empty(): lines.append(current)
+	var width:=60.0
+	for line in lines: width=maxf(width,font.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+18)
+	var height:=float(lines.size()*17+14)
+	var alpha:=clampf((float(event.expires)-sim.speech.time)/0.55,0,1)
+	var rect:=Rect2(p+Vector2(-width/2,-55-height),Vector2(width,height))
+	draw_rect(rect,Color(0.07,0.12,0.14,0.94*alpha))
+	draw_rect(rect,Color(0.79,0.73,0.57,alpha),false,1.3)
+	draw_colored_polygon(PackedVector2Array([p+Vector2(-6,-55),p+Vector2(6,-55),p+Vector2(0,-47)]),Color(0.79,0.73,0.57,alpha))
+	for i in lines.size():
+		draw_string(font,rect.position+Vector2(9,19+i*17),lines[i],HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color(0.96,0.91,0.79,alpha))
 
 func nameplate(p: Vector2,txt: String,color: Color,fs: int=14) -> void:
 	var w:=font.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x

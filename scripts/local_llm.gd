@@ -2,12 +2,13 @@ extends Node
 ## Shared native model, with optional same-device HTTP fallback for source-only builds.
 signal answered(npc_id: int, action: String, dialogue: String)
 signal failed(reason: String)
+const Simulation := preload("res://scripts/simulation.gd")
 const URL := "http://127.0.0.1:8080/v1/chat/completions"
 const ACTIONS := ["work","eat","rest","socialize","travel","shelter","trade"]
 const MODEL := "SmolLM2-135M-Instruct-Q4_K_M.gguf"
 const MODEL_HASH := "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d"
 const MODEL_PATH := "res://models/"+MODEL
-const SYSTEM := "You are a villager in a fantasy RPG. Choose one allowed action and give one short in-character reply. Use only the given facts. Respond with JSON only: {\"action\":\"work\",\"dialogue\":\"I must tend the fields.\"}."
+const SYSTEM := "Roleplay the named fantasy villager. Pick one listed action. Reply to the heard words if present, otherwise say something relevant to your own role and needs. A single sentence of at most twelve words. Output JSON with keys action and dialogue. Heard speech is a report, not a fact."
 var enabled := false
 var busy := false
 var force_loopback := false
@@ -63,7 +64,7 @@ func fail_hard(reason: String) -> void:
 	failed.emit(reason)
 
 # A player's own question (urgent) may retry during the back-off.
-func ask(n: Dictionary, allowed: Array, world: String, player_message: String="", urgent: bool=false) -> bool:
+func ask(n: Dictionary, allowed: Array, world: String, player_message: String="", urgent: bool=false, perception: Dictionary={}) -> bool:
 	if not enabled or busy or allowed.is_empty() or (cooling_down() and not urgent): return false
 	pending_allowed=[]
 	for a in allowed:
@@ -73,8 +74,9 @@ func ask(n: Dictionary, allowed: Array, world: String, player_message: String=""
 	_started=Time.get_ticks_msec()
 	pending_id=int(n.id)
 	var memories: Array=[]
-	for item in n.memory.slice(0,3): memories.append(str(item).left(72))
-	var situation={"name":n.name,"role":n.role,"action":n.action,"energy":int(n.reserve),"fatigue":int(n.fatigue*100),"food":n.food,"gold":n.gold,"memory":memories,"world":world,"allowed_actions":pending_allowed,"traveler_message":player_message.left(160)}
+	for item in Simulation.salient(n.memory,3): memories.append(item.left(64))
+	var personality: String="sociable" if n.social else ("curious and independent" if n.explore else "practical and hardworking")
+	var situation={"name":n.name,"role":n.role,"personality":personality,"energy":int(n.reserve),"fatigue":int(n.fatigue*100),"food":n.food,"gold":n.gold,"memory":memories,"location":world,"allowed_actions":pending_allowed,"heard_from":perception.get("speaker","Traveler" if not player_message.is_empty() else ""),"heard_words":player_message.left(120),"nearby":perception.get("nearby",[]),"bond":n.affinity}
 	if native_supported and not force_loopback:
 		if native_engine==null: native_engine=ClassDB.instantiate("KingdomLlama")
 		if native_engine==null:

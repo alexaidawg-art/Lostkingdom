@@ -71,7 +71,8 @@ public:
         const std::string grammar =
             "root ::= \"{\\\"action\\\":\\\"\" action \"\\\",\\\"dialogue\\\":\\\"\" line \"\\\"}\"\n"
             "action ::= " + alternatives + "\n"
-            "line ::= [a-zA-Z0-9 .,!?']{4,80}\n";
+            "line ::= word (\" \" word){0,11} [.!?]\n"
+            "word ::= [a-zA-Z0-9']{1,16} \",\"?\n";
         const auto *vocab = llama_model_get_vocab(model);
         const std::string input = prompt.utf8().get_data();
         int count = -llama_tokenize(vocab, input.data(), input.size(), nullptr, 0, false, true);
