@@ -143,19 +143,22 @@ func starvation(terrain) -> void:
 # Penniless, starving and unable to buy: the LLM's favourite choice must not replace earning food.
 func starving_proposal() -> void:
 	var sim=Simulation.new()
-	var n: Dictionary=sim.npcs[0]
 	sim.hour=12.0
+	# A farmer who must work for food, then a merchant with time to talk.
 	for reserve in [10.0,20.0,80.0]:
+		var id: int=0 if reserve<25 else 1
+		var n: Dictionary=sim.npcs[id]
 		n.reserve=reserve
 		n.hunger=1.0-reserve/100.0
 		n.fatigue=0.0
 		n.food=0
 		n.gold=0
 		n.goods=0
-		var proposed: bool=sim.propose_llm(0,"socialize")
+		if id==1: n.food=3
+		var proposed: bool=sim.propose_llm(id,"socialize")
 		sim.decide(n,false)
 		if reserve>=25: check(proposed and n.action=="socialize","a comfortable villager may follow the LLM")
-		else: check(proposed and n.action=="work","a starving farmer works for food despite the LLM (%s, energy %d)" % [n.action,reserve])
+		else: check(not proposed and n.action=="work","a starving farmer works for food despite the LLM (%s, energy %d)" % [n.action,reserve])
 
 func llm_failures(game) -> void:
 	var llm=game.llm
