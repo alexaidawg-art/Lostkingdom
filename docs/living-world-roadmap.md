@@ -39,7 +39,7 @@ How a decision is made, in `scripts/society.gd` and `Simulation.decide()`:
 
 Known limits:
 - Villagers do not lie. False rumors come only from mistaken suspicion.
-- The Traveler cannot steal yet, and trust does not change market prices.
+- Trust does not change market prices.
 - There are no guards or punishments beyond accusation, refusal and avoidance.
 
 ## v0.6: Honest villagers, lasting memory and finite coins
@@ -53,6 +53,18 @@ Known limits:
 - Goods pile up because only farmers need them, so wanderers are usually poor and travel less than before.
 - Worlds saved before v0.6 keep the many coins already earned, so scarcity shows mainly in a new game.
 - The balance comes from a few seeds and has not been played for long on a phone.
+
+## v0.7, part 1: One set of rules for the player and the villagers
+- **Shared pockets:** the Traveler's food, coins and tools live in the simulation and move through the same transfers as everyone's. Gifts, purchases and thefts never create anything. Coins enter only from defeated enemies, and leave when the Traveler falls.
+- **Markets:** buy and sell rations and tools from real stock, limited by the market's coins and room. Draughts and the inn are services, so only coins move.
+- **Villagers:** buy a spare ration (friends pay less, mistrusted people more, enemies are refused), give a tool, steal a ration, or give one back.
+- **Consequences:** witnesses, gossip, grudges, accusations and lasting memory treat the Traveler like anyone else, including being suspected of a theft they did not commit.
+- **Kinder choices:** the LLM is not offered chatting when giving food to a starving neighbor is a comparable option.
+
+Known limits:
+- Goods are still one kind of item, and there are three professions. Production chains such as wheat, flour and bread come next.
+- An accused Traveler faces a grudge, higher prices or refusal, but no guards or punishment.
+- The Traveler does not get hungry yet.
 
 ## Later: Economy and inhabitants
 - Finite production chains and owner-operated stalls; wheat/bread/tool loops, real prices, supply and demand; spoilage.

@@ -63,6 +63,7 @@ func run() -> void:
 	lasting()
 	sightlines()
 	economy()
+	traveler()
 	print("RESULT: ",passed," passed / ",failed," failed")
 	terrain.queue_free()
 	await process_frame
@@ -543,6 +544,92 @@ func economy() -> void:
 	sim.npcs[0].target=sim.npcs[0].pos
 	sim.pursue(sim.npcs[0])
 	check(sim.npcs[0].target.distance_to(sim.npcs[2].pos)<20,"someone on an errand follows a neighbor who walks off")
+
+# The player lives by the villagers' rules.
+func traveler() -> void:
+	var sim=village()
+	var elara: Dictionary=sim.npcs[0]
+	var bram: Dictionary=sim.npcs[1]
+	sim.place_traveler(elara.pos+Vector2(-20,0))
+	var food: int=sim.total("food")
+	var gold: int=sim.total("gold")
+	sim.donate(elara)
+	check(elara.food==3 and sim.traveler.food==3 and sim.total("food")==food and sim.total("gold")==gold,"a gift comes out of the Traveler's own pocket")
+	sim.traveler.food=0
+	food=sim.total("food")
+	check(not sim.donate(elara),"and an empty pocket gives nothing")
+	check(sim.society.traveler_buys(elara) and elara.food==2 and sim.traveler.food==1 and sim.total("food")==food and sim.total("gold")==gold and Society.tie(elara,Society.TRAVELER,"trade")==1,"buying from a villager moves real food and coins, and is remembered")
+	check(not sim.society.traveler_buys(elara) and elara.food==2,"villagers keep two rations for themselves")
+	var usual: int=sim.society.price_for_traveler(bram)
+	Society.adjust(bram,Society.TRAVELER,"trust",-5-Society.feel(bram,Society.TRAVELER,"trust"))
+	check(sim.society.price_for_traveler(bram)==usual+1,"someone who mistrusts you charges more")
+	Society.adjust(bram,Society.TRAVELER,"grudge",6)
+	bram.food=9
+	check(not sim.society.sells_to_traveler(bram),"and someone you wronged will not deal with you")
+	sim.markets[0].merge({"food":10,"goods":5,"gold":20},true)
+	sim.traveler.gold=10
+	food=sim.total("food")
+	gold=sim.total("gold")
+	var goods: int=sim.total("goods")
+	var results: Array=[]
+	for kind in ["buy food","buy tool","sell food","sell tool","sell tool"]: results.append(sim.market_deal(kind))
+	check(results==[true,true,true,true,false] and sim.total("food")==food and sim.total("gold")==gold and sim.total("goods")==goods,"market deals conserve food, tools and coins")
+	sim.traveler.gold=0
+	check(not sim.market_deal("buy food") and not sim.market_deal("draught"),"nothing is free")
+	sim.traveler.goods=1
+	sim.society.traveler_gives_tool(elara)
+	check(elara.goods==1 and Society.feel(elara,Society.TRAVELER,"gratitude")>=4,"a gift of a tool is put to use, and earns gratitude")
+
+	# Theft in the open.
+	sim=village()
+	elara=sim.npcs[0]
+	bram=sim.npcs[1]
+	sim.place_traveler(elara.pos+Vector2(-20,0))
+	sim.traveler.food=0
+	check(sim.society.traveler_steals(elara) and sim.traveler.food==1 and elara.food==1,"the Traveler can steal")
+	check(elara.facts[0].actor==Society.TRAVELER and bram.facts[0].actor==Society.TRAVELER and not "traveler" in sim.journal[0].to_lower(),"the victim and a witness know; the journal does not say")
+	check(sim.society.current_goal(elara).kind=="confront" and offer(sim,0,"confront").who==Society.TRAVELER,"the victim wants to confront the Traveler")
+	sim.approach(elara,"confront",Society.TRAVELER)
+	check(sim.accuser==0 and sim.society.current_goal(elara).kind!="confront" and Society.feel(elara,Society.TRAVELER,"grudge")>=5,"and does, keeping the grudge")
+	var grudge: float=Society.feel(elara,Society.TRAVELER,"grudge")
+	check(sim.society.owed_by_traveler(elara).size()==1 and sim.society.traveler_returns(elara) and elara.food==2 and Society.feel(elara,Society.TRAVELER,"grudge")<grudge and not sim.society.traveler_returns(elara),"giving it back eases the grudge, once")
+	for n in [bram,sim.npcs[3]]:
+		n.pos=Vector2(1050,1110)+Vector2(int(n.id)*10,0)
+		n.village=1
+		n.action="work"
+	sim.apply(bram,"socialize")
+	check(sim.npcs[3].facts.any(func(fact): return fact.actor==Society.TRAVELER and fact.hops==1),"word of it reaches another village")
+	# Theft in the dark.
+	sim=village()
+	for id in 3: sim.npcs[id].action="rest"
+	sim.place_traveler(sim.npcs[0].pos)
+	sim.society.traveler_steals(sim.npcs[0])
+	check(sim.npcs[0].facts[0].actor==Society.UNKNOWN and sim.npcs[1].facts.is_empty(),"a sleeping village does not know who took the food")
+	# Wrongly suspected.
+	sim=village()
+	starve(sim.npcs[2])
+	sim.place_traveler(sim.npcs[0].pos+Vector2(-20,0))
+	Society.adjust(sim.npcs[0],Society.TRAVELER,"trust",-8)
+	sim.npcs[0].action="rest"
+	sim.society.act(sim.npcs[2],"steal",sim.npcs[0])
+	check(sim.npcs[0].facts[0].actor==Society.TRAVELER and sim.npcs[0].facts[0].certainty<0.5,"a mistrusted Traveler can be suspected of someone else's theft")
+	# Following a Traveler who walks away, and giving up when they leave.
+	sim=village()
+	elara=sim.npcs[0]
+	sim.place_traveler(elara.pos+Vector2(-20,0))
+	sim.society.traveler_steals(elara)
+	sim.place_traveler(elara.pos+Vector2(120,0))
+	sim.approach(elara,"confront",Society.TRAVELER)
+	sim.pursue(elara)
+	check(sim.intents[0].who==Society.TRAVELER and elara.target.distance_to(sim.traveler.pos)<20,"an accuser follows the Traveler")
+	sim.place_traveler(Vector2(2800,1800))
+	take_turn(sim,0)
+	check(not sim.intents.has(0),"but not to another village")
+	var text:=JSON.stringify(sim.serialize())
+	var copy=Simulation.new()
+	check(copy.restore(JSON.parse_string(text)) and copy.society.owed_by_traveler(copy.npcs[0]).size()==1 and copy.society.current_goal(copy.npcs[0]).who==Society.TRAVELER,"the Traveler's thefts survive a save")
+	for i in 200: copy.advance(0.65,[],terrain)
+	check(copy.turn>sim.turn+100,"and the world carries on")
 
 func saves() -> void:
 	var sim=village()

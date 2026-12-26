@@ -21,9 +21,17 @@ var thought_targets: Dictionary={} # Who each option concerned when the model wa
 var player:=Realm.SPAWN
 var camera: Camera2D
 var hp:=100
-var gold:=12
+# The Traveler's pockets live in the simulation, so exchanges follow the same rules as everyone's.
+var gold: int:
+	get: return sim.traveler.gold
+	set(value): sim.traveler.gold=value
+var provisions: int:
+	get: return sim.traveler.food
+	set(value): sim.traveler.food=value
+var tools: int:
+	get: return sim.traveler.goods
+	set(value): sim.traveler.goods=value
 var potions:=2
-var provisions:=4
 var relics: Array=[]
 var enemies: Array[Dictionary]=[]
 var victory:=false
@@ -54,6 +62,9 @@ var llm_button: Button
 var give_button: Button
 var buy_food_button: Button
 var buy_draught_button: Button
+var market_buttons: Dictionary={} # Other market deals, by kind.
+var deal_buttons: Dictionary={} # Dealings with the selected villager, by name.
+var steal_armed:=-1 # Stealing takes two taps, so nobody does it by accident.
 var health_bar: ProgressBar
 var touch_vector:=Vector2.ZERO
 var joystick_id:=-1
@@ -129,7 +140,12 @@ func _physics_process(delta: float) -> void:
 		if Input.is_physical_key_pressed(KEY_SPACE): attack()
 		camera.position=player
 		update_enemies(delta)
+		sim.place_traveler(player)
 		sim.advance(delta,enemies,terrain)
+		if sim.accuser>=0:
+			var who: Dictionary=sim.npcs[sim.accuser]
+			sim.accuser=-1
+			flash(who.name+" accuses you of stealing food!"+(" Talk to them to give it back." if not sim.society.owed_by_traveler(who).is_empty() else ""))
 		online_timer+=delta
 		dispatch_player_request()
 		# Idle thoughts wait until a fight is over: the model needs the same processor as the game.
@@ -218,11 +234,12 @@ func damage(amount: int) -> void:
 	hurt_timer=.55
 	if hp<=0:
 		hp=MAX_HP
-		gold=maxi(0,gold-5)
+		var lost: int=mini(5,gold)
+		sim.loot(-5)
 		player=Realm.SPAWN
 		camera.position=player
 		camera.reset_smoothing()
-		flash("You fell. Aurel's healers restored you; 5 gold lost.")
+		flash("You fell. Aurel's healers restored you; %d gold lost." % lost)
 
 func attack() -> void:
 	if modal!="" or sword_timer>0 or hp<=0: return
@@ -236,7 +253,7 @@ func attack() -> void:
 		hit=true
 		e.hp=maxi(0,e.hp-24)
 		if e.hp==0:
-			gold+=5 if not e.boss else 30
+			sim.loot(5 if not e.boss else 30)
 			sim.record("The traveler defeated "+e.name+".")
 			if e.relic and not relics.has(e.site):
 				relics.append(e.site)
@@ -260,8 +277,8 @@ func heal() -> void:
 		hp=mini(MAX_HP,hp+48)
 		flash("Drank a healing draught.")
 	elif player.distance_to(Realm.SPAWN)<190 or Realm.location_name(player) in village_names():
-		if gold>=3:
-			gold-=3
+		sim.place_traveler(player)
+		if sim.market_deal("inn"):
 			hp=MAX_HP
 			flash("Rested at the inn for 3 gold.")
 		else: flash("The inn costs 3 gold.")
@@ -294,6 +311,7 @@ func interact() -> void:
 	var id:=nearest_npc()
 	if id>=0:
 		selected_npc=id
+		sim.place_traveler(player)
 		var n: Dictionary=sim.npcs[id]
 		var line: String=sim.player_visit(n)
 		open_panel("dialogue",n.name+"  •  "+n.role.capitalize(),npc_details(n,line))
@@ -302,6 +320,7 @@ func interact() -> void:
 		speech_volume_button.show()
 		llm_button.show()
 		give_button.show()
+		update_deals()
 		update_llm_button()
 		return
 	if player.distance_to(Realm.SPAWN)<175:
@@ -314,34 +333,38 @@ func interact() -> void:
 	flash("Approach a villager, castle gate, or village market.")
 
 func open_market() -> void:
+	sim.place_traveler(player)
 	var idx:=Realm.nearest_village(player)
 	var market: Dictionary=sim.markets[idx]
 	open_panel("market",Realm.VILLAGES[idx].name+" market",
-		"Rations in stock: %d    Your gold: %d    Ration price: %dg
+		"Rations: %d    Tools: %d    Market coins: %d
+You have %d gold, food: %d, tools: %d.
 
-The villagers depend on local farmers for food. Buy a ration and give it to someone hungry, or stock up on healing draughts before traveling." % [market.food,gold,sim.food_price(idx)])
+Everything here was grown or made by villagers, and your coins pay them. Farmers need tools for a full harvest; a gift of one is remembered." % [market.food,market.goods,market.gold,gold,provisions,tools])
+	info_text.size.y=228
 	buy_food_button.text="Buy ration  •  %dg" % sim.food_price(idx)
 	buy_food_button.show()
 	buy_draught_button.show()
+	for kind in market_buttons: market_buttons[kind].show()
 
 func buy_food() -> void:
 	if modal!="market": return
-	var idx:=Realm.nearest_village(player)
-	var market: Dictionary=sim.markets[idx]
-	var price: int=sim.food_price(idx)
-	if gold>=price and market.food>0:
-		gold-=price
-		provisions+=1
-		market.food-=1
-		market.gold+=price
-		flash("Purchased one ration.")
-	else: flash("Not enough gold or no food in stock.")
+	sim.place_traveler(player)
+	flash("Purchased one ration." if sim.market_deal("buy food") else "Not enough gold or no food in stock.")
+	open_market()
+
+func market_deal(kind: String) -> void:
+	if modal!="market": return
+	sim.place_traveler(player)
+	if sim.market_deal(kind): flash({"buy tool":"Purchased a tool.","sell food":"Sold one ration.","sell tool":"Sold a tool."}[kind])
+	elif kind=="buy tool": flash("Not enough gold or no tools in stock.")
+	else: flash("You have none to sell." if (provisions if kind=="sell food" else tools)<=0 else "The market has no room or no coins for that.")
 	open_market()
 
 func buy_draught() -> void:
 	if modal!="market": return
-	if gold>=4:
-		gold-=4
+	sim.place_traveler(player)
+	if sim.market_deal("draught"):
 		potions+=1
 		flash("Purchased a healing draught.")
 	else: flash("A draught costs 4 gold.")
@@ -354,7 +377,7 @@ func give_food() -> void:
 		return
 	var n: Dictionary=sim.npcs[selected_npc]
 	if sim.donate(n):
-		provisions-=1
+		update_deals()
 		info_text.text=npc_details(n,"Thank you, traveler. I will remember your kindness.")
 		flash("Gave a ration to "+n.name+".")
 
@@ -539,6 +562,54 @@ func show_map() -> void:
 	map_view.show()
 	map_view.queue_redraw()
 
+# What the player can do with the selected villager right now.
+func update_deals() -> void:
+	steal_armed=-1
+	info_text.size.y=228
+	var n: Dictionary=sim.npcs[selected_npc]
+	var sells: bool=sim.society.sells_to_traveler(n)
+	deal_buttons.buy.text="Buy ration  •  %dg" % sim.society.price_for_traveler(n) if sells else "Won't sell"
+	deal_buttons.buy.disabled=not sells or gold<sim.society.price_for_traveler(n)
+	deal_buttons.tool.text="Give tool  •  %d" % tools
+	deal_buttons.tool.disabled=tools<=0
+	deal_buttons.steal.text="Steal ration"
+	deal_buttons.steal.disabled=n.food<=0
+	for key in deal_buttons: deal_buttons[key].show()
+	deal_buttons.back.visible=not sim.society.owed_by_traveler(n).is_empty()
+	deal_buttons.back.disabled=provisions<=0
+
+func deal(kind: String) -> void:
+	if modal!="dialogue" or selected_npc<0: return
+	var n: Dictionary=sim.npcs[selected_npc]
+	sim.place_traveler(player)
+	var line:=""
+	match kind:
+		"buy":
+			if not sim.society.traveler_buys(n): return
+			line="A fair trade. Eat well."
+			flash("Bought a ration from "+n.name+".")
+		"tool":
+			if not sim.society.traveler_gives_tool(n): return
+			line="A good tool! Thank you, traveler."
+			flash("Gave a tool to "+n.name+".")
+		"steal":
+			if steal_armed!=selected_npc:
+				steal_armed=selected_npc
+				deal_buttons.steal.text="Really steal?"
+				return
+			if not sim.society.traveler_steals(n): return
+			var fact: Dictionary=sim.society.belief(n,sim.deeds)
+			var seen: bool=not fact.is_empty() and fact.actor==Simulation.Society.TRAVELER and fact.certainty>=1.0
+			var others: int=sim.npcs.filter(func(other): return other.id!=n.id and not sim.society.belief(other,sim.deeds).is_empty()).size()
+			line="Thief! That was my food!" if seen else "Hm? Is someone there?"
+			flash("You stole a ration. "+(n.name+" saw you" if seen else n.name+" did not see you")+(", and so did %d other%s." % [others,"" if others==1 else "s"] if others>0 and seen else (", but %d other%s did." % [others,"" if others==1 else "s"] if others>0 else ".")))
+		"back":
+			if not sim.society.traveler_returns(n): return
+			line="You gave it back. I will not forget that either."
+			flash("Returned a ration to "+n.name+".")
+	info_text.text=npc_details(n,line)
+	update_deals()
+
 func show_journal() -> void:
 	if modal=="journal":
 		close_modal()
@@ -577,6 +648,8 @@ func open_panel(kind: String,title_text: String,body: String) -> void:
 	give_button.hide()
 	buy_food_button.hide()
 	buy_draught_button.hide()
+	for b in market_buttons.values()+deal_buttons.values(): b.hide()
+	info_text.size.y=274
 
 func close_modal() -> void:
 	if not info_panel: return
@@ -591,7 +664,7 @@ func save_game(show_message: bool=true) -> bool:
 	var dead: Array=[]
 	for e in enemies:
 		if e.hp<=0: dead.append(e.id)
-	var state={"version":1,"player":[player.x,player.y],"hp":hp,"gold":gold,"potions":potions,"provisions":provisions,"relics":relics,"dead":dead,"victory":victory,"sim":sim.serialize()}
+	var state={"version":1,"player":[player.x,player.y],"hp":hp,"gold":gold,"potions":potions,"provisions":provisions,"tools":tools,"relics":relics,"dead":dead,"victory":victory,"sim":sim.serialize()}
 	if save_blocked:
 		if show_message: flash("Not saved: an unreadable older save could not be moved aside.")
 		return false
@@ -651,7 +724,7 @@ func set_aside(path: String) -> bool:
 
 # Validates everything before changing any state.
 func apply_save(state: Dictionary) -> bool:
-	for key in ["version","hp","gold","potions","provisions"]:
+	for key in ["version","hp","gold","potions","provisions","tools"]:
 		if state.has(key) and not Simulation.is_number(state[key]): return false
 	if int(state.get("version",0))!=1: return false
 	if not state.get("player") is Array or state.player.size()!=2 or not state.get("sim") is Dictionary: return false
@@ -665,6 +738,8 @@ func apply_save(state: Dictionary) -> bool:
 	gold=maxi(0,int(state.get("gold",12)))
 	potions=maxi(0,int(state.get("potions",2)))
 	provisions=maxi(0,int(state.get("provisions",4)))
+	tools=maxi(0,int(state.get("tools",0)))
+	sim.place_traveler(player)
 	relics=[]
 	for r in state.get("relics",[]):
 		if int(r) in [0,1,2] and not relics.has(int(r)): relics.append(int(r))
@@ -816,6 +891,16 @@ func build_hud() -> void:
 	llm_button.add_theme_font_size_override("font_size",14)
 	buy_food_button=button(Rect2(20,352,210,45),info_panel,"Buy ration  •  2g",buy_food,true)
 	buy_draught_button=button(Rect2(242,352,230,45),info_panel,"Buy draught  •  4g",buy_draught,true)
+	market_buttons["buy tool"]=button(Rect2(484,352,228,45),info_panel,"Buy tool  •  %dg" % Simulation.TOOL_PRICE,market_deal.bind("buy tool"),true)
+	market_buttons["sell food"]=button(Rect2(20,300,210,45),info_panel,"Sell ration  •  1g",market_deal.bind("sell food"))
+	market_buttons["sell tool"]=button(Rect2(242,300,230,45),info_panel,"Sell tool  •  1g",market_deal.bind("sell tool"))
+	deal_buttons["buy"]=button(Rect2(20,300,167,45),info_panel,"",deal.bind("buy"),true)
+	deal_buttons["tool"]=button(Rect2(195,300,167,45),info_panel,"",deal.bind("tool"),true)
+	deal_buttons["steal"]=button(Rect2(370,300,167,45),info_panel,"",deal.bind("steal"))
+	deal_buttons["back"]=button(Rect2(545,300,167,45),info_panel,"Give back ration",deal.bind("back"),true)
+	for b in market_buttons.values()+deal_buttons.values():
+		b.add_theme_font_size_override("font_size",15)
+		b.hide()
 	give_button.hide()
 	buy_food_button.hide()
 	buy_draught_button.hide()
@@ -841,8 +926,11 @@ func draw_joystick() -> void:
 
 func update_hud() -> void:
 	if not status: return
+	# An open panel covers the usual place for messages, so they take the place of the hint.
+	notice.get_parent().position.y=553 if modal!="" else 495
+	hint.get_parent().visible=modal=="" or not notice.visible
 	location.text=Realm.location_name(player)
-	status.text="HP %d   Gold %d   Draughts %d   Food %d" % [hp,gold,potions,provisions]
+	status.text="HP %d  Gold %d  Draughts %d  Food %d  Tools %d" % [hp,gold,potions,provisions,tools]
 	health_bar.value=hp
 	time_label.text="DAY %d   %02d:%02d    %s" % [sim.day,int(sim.hour),int(fmod(sim.hour,1.0)*60),"Night" if sim.hour<6 or sim.hour>=21 else "Daylight"]
 	quest.text="Kingdom restored. Explore freely." if victory else ("Defeat Lord Veyr at Blackspire." if relics.size()==3 else "Recover the Crown Shards  •  %d / 3" % relics.size())
