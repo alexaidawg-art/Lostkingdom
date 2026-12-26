@@ -13,6 +13,7 @@ const GOALS := ["store","save","explore","befriend"]
 const REACH:=48.0
 const SIGHT:=150.0
 const MAX_FACTS:=16
+const PATIENCE:=6 # Days before a villager gives up on a long-term goal and picks another.
 const GRIEVANCE_DAYS:=6 # How long a theft is worth confronting someone about.
 # Below this energy, with nothing to eat, survival decides and the LLM is not consulted.
 const STARVING:=25.0
@@ -227,8 +228,9 @@ func current_goal(n: Dictionary) -> Dictionary:
 	for key in n.bonds:
 		var who:=int(key)
 		if who>=0 and sim.npcs[who].alive and feel(n,who,"gratitude")>=5.0: return {"kind":"repay","who":who,"amount":0,"day":sim.day}
-	if n.goal.is_empty() or met(n,n.goal):
-		if not n.goal.is_empty(): sim.remember(n,"Reached a goal: "+goal_text(n,n.goal)+".")
+	var over: bool=not n.goal.is_empty() and sim.day-n.goal.day>PATIENCE
+	if n.goal.is_empty() or over or met(n,n.goal):
+		if not n.goal.is_empty() and met(n,n.goal): sim.remember(n,"Reached a goal: "+goal_text(n,n.goal)+".")
 		n.goal=new_goal(n)
 	return n.goal
 
@@ -251,7 +253,7 @@ func new_goal(n: Dictionary) -> Dictionary:
 	if n.role=="wanderer" and last!="explore":
 		return {"kind":"explore","who":(int(n.village)+1+sim.rng.randi_range(0,4))%Realm.VILLAGES.size(),"amount":0,"day":sim.day}
 	if n.role=="farmer" and n.food<8: return {"kind":"store","who":UNKNOWN,"amount":8,"day":sim.day}
-	return {"kind":"save","who":UNKNOWN,"amount":int(n.gold)+10,"day":sim.day}
+	return {"kind":"save","who":UNKNOWN,"amount":int(n.gold)+4,"day":sim.day}
 
 func goal_text(n: Dictionary,goal: Dictionary) -> String:
 	match goal.kind:
@@ -280,9 +282,9 @@ func candidates(n: Dictionary,danger: bool=false) -> Array:
 	var options: Array=[]
 	var add:=func(verb: String,score: float,why: String="",who: int=UNKNOWN) -> void:
 		options.append({"verb":verb,"who":who,"score":score,"why":why})
-	# Coins are little use to the hungry while the market is empty.
-	var wage: float=0.95 if harvest else (0.62 if market.food>0 else 0.5)
-	add.call("work",wage if hungry else 0.5+(0.1 if n.gold<4 else 0.0)+(0.15 if goal.kind in ["store","save"] else 0.0),"grow food" if harvest else "earn coins")
+	# Farmers eat from their own fields. Others can only forage, which often fails.
+	var wage: float=0.95 if harvest else 0.66
+	add.call("work",wage if hungry else 0.5+(0.1 if n.gold<4 else 0.0)+(0.15 if goal.kind in ["store","save"] else 0.0),"grow food" if harvest else ("look for wild food" if sim.must_forage(n) else "make goods to sell"))
 	add.call("rest",n.fatigue*0.75,"recover your strength")
 	var news:=gossip(n)
 	var chat: float=0.35+(0.2 if n.social else 0.0)+(0.15 if not news.is_empty() else 0.0)+(0.15 if goal.kind=="befriend" else 0.0)+(0.3 if goal.kind=="find_thief" else 0.0)
@@ -291,9 +293,11 @@ func candidates(n: Dictionary,danger: bool=false) -> Array:
 	add.call("travel",0.97 if refuge else trip,"seek food in another village" if refuge else ("visit "+Realm.VILLAGES[goal.who].name if goal.kind=="explore" else "visit another village"))
 	if legal.has("eat"): add.call("eat",0.4+need*0.6 if n.reserve<60 else 0.05,"eat one ration")
 	if legal.has("trade"):
-		var sells: float=0.4+(0.15 if n.role=="merchant" else 0.0)+(0.1 if goal.kind=="save" else 0.0) if n.goods>0 and market.gold>0 else 0.0
+		var sells: float=0.4+(0.15 if n.role=="merchant" else 0.0)+(0.1 if goal.kind=="save" else 0.0)+0.05*n.goods if sim.can_sell(n) else 0.0
+		if sells>0.0 and hungry and market.food>0: sells=0.85 # The quickest way to a meal.
+		if sim.can_buy_tool(n): sells=0.7
 		var buys: float=0.45+need*0.3 if n.food<2 and context[6] else 0.0
-		add.call("trade",maxf(sells,buys),"buy food" if buys>sells else "sell goods")
+		add.call("trade",maxf(sells,buys),"buy food" if buys>sells else ("buy a new tool" if n.role=="farmer" else "sell goods"))
 	people(n,goal,hungry,add)
 	var habit: String=sim.mind.choose(context)
 	for option in options:

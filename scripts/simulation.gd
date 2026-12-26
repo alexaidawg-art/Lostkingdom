@@ -33,6 +33,13 @@ var chronicle: Array[String] = []
 var noted := 0
 # Temporary waypoints around buildings, by NPC id. Not saved; rebuilt on demand.
 var detours: Dictionary = {}
+const HARVEST:=3
+const TOOL_WEAR:=0.4
+# The chance that someone short of food, with nothing to sell, finds a wild meal. Wanderers know the land.
+const FORAGE:={"merchant":0.4,"wanderer":0.5}
+const TOOL_PRICE:=2
+const GOODS_WANTED:=12
+const GOODS_CARRIED:=6
 const NAMES := ["Elara","Bram","Tobyn","Mira","Cassian","Nim","Orin","Vale","Iona","Rowan","Lark","Fen","Sable","Wren","Pip","Nessa","Aster","Kestrel"]
 const ROLES := ["farmer","merchant","wanderer"]
 const COLORS := ["d6ac65","729fbd","b3cf9b","c4869b","b4a5d5","91c4bb"]
@@ -109,10 +116,24 @@ func food_price(village: int) -> int:
 	var stock: int=markets[village].food
 	return 3 if stock<5 else (2 if stock<16 else 1)
 
+# The market buys goods only while it has room and coins.
+func can_sell(n: Dictionary) -> bool:
+	var market: Dictionary=markets[int(n.village)]
+	return n.role!="farmer" and n.goods>0 and market.gold>0 and market.goods<GOODS_WANTED
+
+# Foraging is a last resort for the hungry with nothing to sell, not a living.
+func must_forage(n: Dictionary) -> bool:
+	return n.role!="farmer" and n.food==0 and n.reserve<45 and not can_sell(n)
+
+# Farmers work with tools bought as goods. Without one, a harvest is a third of the size.
+func can_buy_tool(n: Dictionary) -> bool:
+	var market: Dictionary=markets[int(n.village)]
+	return n.role=="farmer" and n.goods==0 and market.goods>0 and n.gold>=TOOL_PRICE
+
 func context(n: Dictionary, danger: bool=false) -> Array:
 	var market: Dictionary=markets[int(n.village)]
 	var critical: bool=float(n.reserve)<15.0
-	return [float(n.hunger)>.57,float(n.fatigue)>.68 and not critical,(hour<6.0 or hour>=21.0) and not critical,danger,int(n.food)>0,int(n.goods)>0 and market.gold>0,int(n.gold)>=food_price(int(n.village)) and market.food>0,n.social,n.explore,n.home!=n.village]
+	return [float(n.hunger)>.57,float(n.fatigue)>.68 and not critical,(hour<6.0 or hour>=21.0) and not critical,danger,int(n.food)>0,can_sell(n) or can_buy_tool(n),int(n.gold)>=food_price(int(n.village)) and market.food>0,n.social,n.explore,n.home!=n.village]
 
 func advance(delta: float, enemies: Array, terrain) -> void:
 	speech_terrain=terrain
@@ -135,6 +156,7 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 			record("Crop blight emptied the market at "+Realm.VILLAGES[blight_village].name+".")
 	for n in npcs:
 		if not n.alive: continue
+		if intents.has(int(n.id)): pursue(n)
 		var p: Vector2 = n.pos
 		var target: Vector2 = n.target
 		if p.distance_to(target)>3:
@@ -190,6 +212,14 @@ func errand(n: Dictionary) -> bool:
 	approach(n,intent.verb,intent.who,intent.tries+1)
 	return true
 
+# Someone looking for a neighbor walks to where they are now, not where they were.
+func pursue(n: Dictionary) -> void:
+	var other: Dictionary=npcs[intents[int(n.id)].who]
+	if other.alive and other.village==n.village and n.target.distance_to(other.pos)>Society.REACH: n.target=beside(n,other)
+
+func beside(n: Dictionary,other: Dictionary) -> Vector2:
+	return other.pos+(n.pos-other.pos).normalized()*18
+
 func approach(n: Dictionary,verb: String,who: int,tries: int=0) -> void:
 	var other: Dictionary=npcs[who]
 	if n.pos.distance_to(other.pos)<=Society.REACH:
@@ -198,7 +228,7 @@ func approach(n: Dictionary,verb: String,who: int,tries: int=0) -> void:
 		return
 	intents[int(n.id)]={"verb":verb,"who":who,"tries":tries}
 	n.action=verb
-	n.target=other.pos+(n.pos-other.pos).normalized()*18
+	n.target=beside(n,other)
 
 # One step toward the target, going round buildings in the way.
 func walk(n: Dictionary, step: float, terrain) -> Vector2:
@@ -298,16 +328,24 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 			remember(n,"Fled a dangerous creature.")
 		"work":
 			n.target=center+Vector2(48,48)
-			n.gold+=1
-			ledger.gold_made+=1
-			n.goods+=1
-			if n.role=="farmer" and village!=blight_village:
-				# A farmer keeps a dozen rations at most; the rest of the harvest goes to market.
-				var kept: int=1 if n.food<12 else 0
-				var sent: int=mini(3-kept,maxi(0,40-int(market.food)))
+			# Work makes food or goods, never coins. Those only change hands.
+			if n.role!="farmer":
+				if must_forage(n):
+					if rng.randf()<FORAGE[n.role]:
+						n.food+=1
+						ledger.food_made+=1
+				else: n.goods=mini(n.goods+1,GOODS_CARRIED)
+			elif village!=blight_village:
+				var harvest: int=HARVEST if n.goods>0 else 1
+				if n.goods>0 and rng.randf()<TOOL_WEAR: n.goods-=1
+				# A farmer fills their own store first, then sells what the market has room and coins for.
+				var kept: int=mini(harvest,1 if n.food>=3 and n.food<12 else (0 if n.food>=12 else harvest))
+				var sold: int=mini(harvest-kept,mini(maxi(0,40-int(market.food)),int(market.gold)))
 				n.food+=kept
-				market.food+=sent
-				ledger.food_made+=kept+sent
+				market.food+=sold
+				market.gold-=sold
+				n.gold+=sold
+				ledger.food_made+=kept+sold
 		"eat":
 			if n.food<=0: return false
 			n.food-=1
@@ -320,11 +358,16 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 			n.fatigue=maxf(0,n.fatigue-.78)
 		"trade":
 			n.target=center+Vector2(28,-25)
-			if n.goods>0 and market.gold>0:
+			if can_sell(n):
 				n.goods-=1
 				n.gold+=1
-				market.goods=mini(market.goods+1,60)
+				market.goods+=1
 				market.gold-=1
+			elif can_buy_tool(n):
+				n.goods+=1
+				n.gold-=TOOL_PRICE
+				market.goods-=1
+				market.gold+=TOOL_PRICE
 			var price:=food_price(village)
 			if n.food<3 and n.gold>=price and market.food>0:
 				n.gold-=price

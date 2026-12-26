@@ -62,6 +62,7 @@ func run() -> void:
 	guilt()
 	lasting()
 	sightlines()
+	economy()
 	print("RESULT: ",passed," passed / ",failed," failed")
 	terrain.queue_free()
 	await process_frame
@@ -432,6 +433,53 @@ func sightlines() -> void:
 	var heard: Array=chain.map(func(id): return Society.belief(sim.npcs[id],sim.deeds))
 	check(heard.map(func(fact): return fact.hops)==[0,1,2,3] and heard[3].certainty<heard[2].certainty and heard[3].source==7 and is_equal_approx(heard[3].certainty,0.512),"a rumor crosses three villages, weaker each time, naming its last teller")
 	check(sim.npcs.filter(func(n): return not Society.belief(n,sim.deeds).is_empty()).size()==6,"and only those who saw or heard it know")
+
+func economy() -> void:
+	var sim=village()
+	var elara: Dictionary=sim.npcs[0]
+	var bram: Dictionary=sim.npcs[1]
+	var coins: int=sim.total("gold")
+	sim.markets[0].food=0
+	elara.goods=1
+	elara.food=12
+	var before: int=elara.gold
+	sim.apply(elara,"work")
+	check(sim.markets[0].food==3 and elara.gold==before+3 and sim.total("gold")==coins,"the market pays a farmer for the harvest with its own coins")
+	sim.markets[0].gold=0
+	sim.apply(elara,"work")
+	check(sim.markets[0].food==3 and elara.food==12,"a market without coins buys nothing")
+	elara.goods=0
+	sim.markets[0].gold=30
+	sim.apply(elara,"work")
+	check(sim.markets[0].food==4,"a farmer without a tool harvests little")
+	coins=sim.total("gold")
+	var stock: int=sim.markets[0].goods
+	sim.apply(elara,"trade")
+	check(elara.goods==1 and sim.markets[0].goods==stock-1 and sim.total("gold")==coins,"and can buy one that a neighbor made")
+	bram.goods=0
+	before=bram.gold
+	sim.apply(bram,"work")
+	check(bram.goods==1 and bram.gold==before,"other work makes goods, not coins")
+	sim.markets[0].goods=sim.GOODS_WANTED
+	check(not sim.can_sell(bram),"a market with enough goods buys no more")
+	bram.merge({"food":0,"gold":0,"goods":0,"reserve":30.0,"hunger":0.7},true)
+	var found:=0
+	for i in 100:
+		bram.food=0
+		sim.apply(bram,"work")
+		found+=bram.food
+	check(found>20 and found<60 and sim.ledger.food_made>=found,"the hungry and jobless can forage, with mixed luck (%d of 100)" % found)
+	sim=village()
+	sim.society.current_goal(sim.npcs[0])
+	sim.npcs[0].goal.day=1
+	sim.day=9
+	check(sim.society.current_goal(sim.npcs[0]).day==9,"a goal out of reach is given up in time")
+	# A neighbor who keeps walking is still caught up with.
+	sim=errand_scene()
+	sim.npcs[2].pos=sim.npcs[0].pos+Vector2(100,0)
+	sim.npcs[0].target=sim.npcs[0].pos
+	sim.pursue(sim.npcs[0])
+	check(sim.npcs[0].target.distance_to(sim.npcs[2].pos)<20,"someone on an errand follows a neighbor who walks off")
 
 func saves() -> void:
 	var sim=village()
