@@ -12,8 +12,10 @@ const KINDS := ["theft","gift","repayment","refusal","return"]
 const GOALS := ["store","save","explore","befriend"]
 const REACH:=48.0
 const SIGHT:=150.0
+const MAX_PAST:=64
 const MAX_FACTS:=16
-const GRIEVANCE_DAYS:=6 # How long a theft is worth confronting someone about.
+const PATIENCE:=6 # Days before a villager gives up on a long-term goal and picks another.
+const GRIEVANCE_DAYS:=6 # How long a theft is worth confronting someone about, and any news worth telling.
 # Below this energy, with nothing to eat, survival decides and the LLM is not consulted.
 const STARVING:=25.0
 # Options scoring this close to the best are comparable, so the LLM may choose between them.
@@ -71,7 +73,8 @@ func witness(kind: String,actor: int,victim: int) -> void:
 	for n in sim.npcs:
 		if not n.alive: continue
 		var id: int=n.id
-		var seen: bool=id==actor or (n.action!="rest" and n.pos.distance_to(place)<SIGHT and clear_view(n.pos,place))
+		# Being handed something is noticed even while resting. Being robbed is not.
+		var seen: bool=id==actor or (id==victim and kind!="theft") or (n.action!="rest" and n.pos.distance_to(place)<SIGHT and clear_view(n.pos,place))
 		var copy: Dictionary=fact.duplicate(true)
 		copy.source=id
 		if id==victim and not seen:
@@ -95,20 +98,35 @@ func clear_view(a: Vector2,b: Vector2) -> bool:
 func learn(n: Dictionary,fact: Dictionary) -> bool:
 	if fact.certainty<0.15: return false
 	var known:=belief(n,fact.deed)
+	var past: Array=n.past.filter(func(old): return old.deed==fact.deed) if known.is_empty() else []
+	if not past.is_empty(): known=past[0] # Forgotten, but still recognized.
+	# Too long ago to tell whether it was already counted.
+	elif known.is_empty() and fact.hops>0 and fact.victim==n.id and fact.deed<=n.past_deed and tie(n,fact.actor,fact.kind)>0: return false
 	if not known.is_empty():
 		if fact.actor==UNKNOWN or (known.actor!=UNKNOWN and fact.certainty<=known.certainty): return false
 		# The new account replaces the old one, along with the feelings it caused.
 		react(n,known,-1.0)
 		fact.told=[]
 		n.facts.erase(known)
+		n.past.erase(known)
 	n.facts.push_front(fact)
 	react(n,fact,1.0)
 	if n.facts.size()>MAX_FACTS:
 		var drop: int=n.facts.size()-1
 		for i in range(n.facts.size()-1,0,-1):
 			if weight(n,n.facts[i])<weight(n,n.facts[drop]): drop=i
-		n.facts.remove_at(drop)
+		set_aside(n,n.facts.pop_at(drop))
 	return true
+
+# Details that leave recent memory are kept while others may still talk about them, only to recognize
+# the same event and to correct it. They never reach a prompt, a goal or gossip.
+func set_aside(n: Dictionary,fact: Dictionary) -> void:
+	if fact.kind=="refusal": return # Nobody tells these.
+	fact.told=[]
+	n.past.push_front(fact)
+	n.past.sort_custom(func(a,b): return a.deed>b.deed)
+	while not n.past.is_empty() and (n.past.size()>MAX_PAST or sim.day-n.past[-1].day>GRIEVANCE_DAYS):
+		n.past_deed=maxi(n.past_deed,int(n.past.pop_back().deed))
 
 func weight(n: Dictionary,fact: Dictionary) -> float:
 	var value: float={"theft":3.0,"gift":2.0,"repayment":1.0,"return":2.0,"refusal":0.5}[fact.kind]*fact.certainty
@@ -120,6 +138,7 @@ func react(n: Dictionary,fact: Dictionary,sign: float) -> void:
 	if actor==UNKNOWN or actor==int(n.id): return
 	var c: float=fact.certainty*sign
 	var mine: bool=fact.victim==n.id
+	if mine and fact.certainty>=0.5: tally(n,fact,int(sign))
 	match fact.kind:
 		"theft":
 			adjust(n,actor,"trust",(-6.0 if mine else -4.0)*c)
@@ -134,6 +153,22 @@ func react(n: Dictionary,fact: Dictionary,sign: float) -> void:
 		"return":
 			adjust(n,actor,"trust",(3.0 if mine else 2.0)*c)
 			if mine: adjust(n,actor,"grudge",-8.0*c)
+
+# --- Lasting memory: how often each person did something to this villager. Beliefs fade and are
+# replaced by newer ones; this is small, and never forgotten.
+static func tie(n: Dictionary,who: int,kind: String) -> int:
+	return int(n.ties.get(str(who),{}).get(kind,0))
+
+static func tally(n: Dictionary,fact: Dictionary,change: int) -> void:
+	var key:=str(fact.actor)
+	if not n.ties.has(key): n.ties[key]={}
+	n.ties[key][fact.kind]=clampi(tie(n,fact.actor,fact.kind)+change,0,999)
+
+func history(n: Dictionary,who: int,kind: String) -> String:
+	var times:=tie(n,who,kind)
+	var often: String="" if times==1 else (" twice" if times==2 else " %d times" % times)
+	var did: String={"theft":"has taken food from you","gift":"has given you food","repayment":"has repaid you with food","return":"has given back what they took from you","refusal":"has refused you food"}[kind]
+	return "%s %s%s." % [capital(name_of(who)),did,often]
 
 # Listeners take in a spoken belief. Each retelling is less certain, more so from someone mistrusted.
 func tell(speaker: Dictionary,event: Dictionary,fact: Dictionary) -> void:
@@ -153,7 +188,7 @@ func gossip(n: Dictionary) -> Dictionary:
 	var best: Dictionary={}
 	var top:=0.0
 	for fact in n.facts:
-		if fact.kind=="refusal" or sim.day-fact.day>6: continue
+		if fact.kind=="refusal" or sim.day-fact.day>GRIEVANCE_DAYS: continue
 		if fact.kind=="theft" and (fact.actor==n.id or (fact.actor>=0 and fact.victim!=n.id and opinion(n,fact.actor)>=5.0)): continue # Own guilt, or covering for a friend.
 		var audience:=0
 		for other in sim.npcs:
@@ -208,8 +243,9 @@ func current_goal(n: Dictionary) -> Dictionary:
 	for key in n.bonds:
 		var who:=int(key)
 		if who>=0 and sim.npcs[who].alive and feel(n,who,"gratitude")>=5.0: return {"kind":"repay","who":who,"amount":0,"day":sim.day}
-	if n.goal.is_empty() or met(n,n.goal):
-		if not n.goal.is_empty(): sim.remember(n,"Reached a goal: "+goal_text(n,n.goal)+".")
+	var over: bool=not n.goal.is_empty() and sim.day-n.goal.day>PATIENCE
+	if n.goal.is_empty() or over or met(n,n.goal):
+		if not n.goal.is_empty() and met(n,n.goal): sim.remember(n,"Reached a goal: "+goal_text(n,n.goal)+".")
 		n.goal=new_goal(n)
 	return n.goal
 
@@ -232,7 +268,7 @@ func new_goal(n: Dictionary) -> Dictionary:
 	if n.role=="wanderer" and last!="explore":
 		return {"kind":"explore","who":(int(n.village)+1+sim.rng.randi_range(0,4))%Realm.VILLAGES.size(),"amount":0,"day":sim.day}
 	if n.role=="farmer" and n.food<8: return {"kind":"store","who":UNKNOWN,"amount":8,"day":sim.day}
-	return {"kind":"save","who":UNKNOWN,"amount":int(n.gold)+10,"day":sim.day}
+	return {"kind":"save","who":UNKNOWN,"amount":int(n.gold)+4,"day":sim.day}
 
 func goal_text(n: Dictionary,goal: Dictionary) -> String:
 	match goal.kind:
@@ -261,9 +297,9 @@ func candidates(n: Dictionary,danger: bool=false) -> Array:
 	var options: Array=[]
 	var add:=func(verb: String,score: float,why: String="",who: int=UNKNOWN) -> void:
 		options.append({"verb":verb,"who":who,"score":score,"why":why})
-	# Coins are little use to the hungry while the market is empty.
-	var wage: float=0.95 if harvest else (0.62 if market.food>0 else 0.5)
-	add.call("work",wage if hungry else 0.5+(0.1 if n.gold<4 else 0.0)+(0.15 if goal.kind in ["store","save"] else 0.0),"grow food" if harvest else "earn coins")
+	# Farmers eat from their own fields. Others can only forage, which often fails.
+	var wage: float=0.95 if harvest else 0.66
+	add.call("work",wage if hungry else 0.5+(0.1 if n.gold<4 else 0.0)+(0.15 if goal.kind in ["store","save"] else 0.0),"grow food" if harvest else ("look for wild food" if sim.must_forage(n) else "make goods to sell"))
 	add.call("rest",n.fatigue*0.75,"recover your strength")
 	var news:=gossip(n)
 	var chat: float=0.35+(0.2 if n.social else 0.0)+(0.15 if not news.is_empty() else 0.0)+(0.15 if goal.kind=="befriend" else 0.0)+(0.3 if goal.kind=="find_thief" else 0.0)
@@ -272,9 +308,11 @@ func candidates(n: Dictionary,danger: bool=false) -> Array:
 	add.call("travel",0.97 if refuge else trip,"seek food in another village" if refuge else ("visit "+Realm.VILLAGES[goal.who].name if goal.kind=="explore" else "visit another village"))
 	if legal.has("eat"): add.call("eat",0.4+need*0.6 if n.reserve<60 else 0.05,"eat one ration")
 	if legal.has("trade"):
-		var sells: float=0.4+(0.15 if n.role=="merchant" else 0.0)+(0.1 if goal.kind=="save" else 0.0) if n.goods>0 and market.gold>0 else 0.0
+		var sells: float=0.4+(0.15 if n.role=="merchant" else 0.0)+(0.1 if goal.kind=="save" else 0.0)+0.05*n.goods if sim.can_sell(n) else 0.0
+		if sells>0.0 and hungry and market.food>0: sells=0.85 # The quickest way to a meal.
+		if sim.can_buy_tool(n): sells=0.7
 		var buys: float=0.45+need*0.3 if n.food<2 and context[6] else 0.0
-		add.call("trade",maxf(sells,buys),"buy food" if buys>sells else "sell goods")
+		add.call("trade",maxf(sells,buys),"buy food" if buys>sells else ("buy a new tool" if n.role=="farmer" else "sell goods"))
 	people(n,goal,hungry,add)
 	var habit: String=sim.mind.choose(context)
 	for option in options:
@@ -434,7 +472,27 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 		return value
 	ranked.sort_custom(func(a,b): return relevance.call(a)>relevance.call(b))
 	var facts: Array=[]
-	for fact in ranked.slice(0,3): facts.append(recalled(n,fact))
+	var covered: Dictionary={}
+	# Someone mentioned by name brings back what they did, even if the details are long forgotten.
+	for key in n.ties:
+		if not mentioned.containsn(name_of(int(key)).trim_prefix("the ")): continue
+		for kind in ["theft","gift"]:
+			if tie(n,int(key),kind)>0 and not ranked.any(func(fact): return fact.actor==int(key) and fact.kind==kind and fact.victim==n.id):
+				facts.append(history(n,int(key),kind))
+	for fact in ranked:
+		if facts.size()>=3: break
+		# Three gifts from one person are one memory, not three.
+		if fact.victim==n.id and tie(n,fact.actor,fact.kind)>1:
+			var event:="%d %s" % [fact.actor,fact.kind]
+			if covered.has(event): continue
+			covered[event]=true
+			facts.append(history(n,fact.actor,fact.kind))
+		else: facts.append(recalled(n,fact))
+	# With room to spare, the oldest kindnesses and wrongs still count.
+	for key in n.ties:
+		for kind in ["theft","gift"]:
+			if facts.size()<3 and tie(n,int(key),kind)>0 and not n.facts.any(func(fact): return fact.actor==int(key) and fact.kind==kind and fact.victim==n.id) and not facts.has(history(n,int(key),kind)): facts.append(history(n,int(key),kind))
+	facts=facts.slice(0,3)
 	var goal:=current_goal(n)
 	var options: Dictionary={}
 	var targets: Dictionary={} # Who each option concerns, so a late answer cannot apply to someone else.
@@ -463,9 +521,18 @@ func attitudes(n: Dictionary) -> Array:
 	return lines
 
 # --- Saves. Old saves have none of this; damaged values are rejected like any other.
-static func migrate(n: Dictionary) -> void:
-	for key in [["bonds",{}],["facts",[]],["goal",{}]]:
+static func migrate(n: Dictionary,deeds: int) -> void:
+	# Earlier versions did not keep these, so anything up to now may already have been counted.
+	if not n.has("past_deed"): n.past_deed=deeds
+	for key in [["bonds",{}],["facts",[]],["goal",{}],["past",[]]]:
 		if not n.has(key[0]): n[key[0]]=key[1]
+	if n.has("ties"): return
+	n.ties={}
+	# Before v0.6: start from the beliefs that are left. Damaged ones are rejected later by valid().
+	if not n.facts is Array: return
+	for fact in n.facts:
+		if fact is Dictionary and KINDS.has(fact.get("kind")) and number(fact.get("actor")) and number(fact.get("victim")) and number(fact.get("certainty")) and int(fact.victim)==int(n.get("id",-1)) and int(fact.actor)!=UNKNOWN and fact.certainty>=0.5:
+			tally(n,{"actor":int(fact.actor),"kind":fact.kind},1)
 
 static func number(value) -> bool:
 	return value is int or (value is float and is_finite(value))
@@ -506,8 +573,13 @@ static func valid(n: Dictionary,count: int,deeds: int) -> bool:
 		if not str(key).is_valid_int() or int(key)<TRAVELER or int(key)>=count or not n.bonds[key] is Dictionary: return false
 		for kind in n.bonds[key]:
 			if not FEELINGS.has(kind) or not number(n.bonds[key][kind]): return false
-	if n.facts.size()>MAX_FACTS: return false
-	for fact in n.facts:
+	for key in n.ties:
+		if not str(key).is_valid_int() or int(key)<TRAVELER or int(key)>=count or not n.ties[key] is Dictionary: return false
+		for kind in n.ties[key]:
+			if not KINDS.has(kind) or not number(n.ties[key][kind]) or n.ties[key][kind]<0: return false
+			n.ties[key][kind]=int(n.ties[key][kind])
+	if n.facts.size()>MAX_FACTS or n.past.size()>MAX_PAST: return false
+	for fact in n.facts+n.past:
 		if not fact is Dictionary or not KINDS.has(fact.get("kind")) or not fact.get("told") is Array or not fact.get("settled") is bool: return false
 		for key in ["deed","actor","victim","source","hops","certainty","day"]:
 			if not number(fact.get(key)): return false
