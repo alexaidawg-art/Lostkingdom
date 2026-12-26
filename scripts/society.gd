@@ -12,9 +12,10 @@ const KINDS := ["theft","gift","repayment","refusal","return"]
 const GOALS := ["store","save","explore","befriend"]
 const REACH:=48.0
 const SIGHT:=150.0
+const MAX_PAST:=64
 const MAX_FACTS:=16
 const PATIENCE:=6 # Days before a villager gives up on a long-term goal and picks another.
-const GRIEVANCE_DAYS:=6 # How long a theft is worth confronting someone about.
+const GRIEVANCE_DAYS:=6 # How long a theft is worth confronting someone about, and any news worth telling.
 # Below this energy, with nothing to eat, survival decides and the LLM is not consulted.
 const STARVING:=25.0
 # Options scoring this close to the best are comparable, so the LLM may choose between them.
@@ -72,7 +73,8 @@ func witness(kind: String,actor: int,victim: int) -> void:
 	for n in sim.npcs:
 		if not n.alive: continue
 		var id: int=n.id
-		var seen: bool=id==actor or (n.action!="rest" and n.pos.distance_to(place)<SIGHT and clear_view(n.pos,place))
+		# Being handed something is noticed even while resting. Being robbed is not.
+		var seen: bool=id==actor or (id==victim and kind!="theft") or (n.action!="rest" and n.pos.distance_to(place)<SIGHT and clear_view(n.pos,place))
 		var copy: Dictionary=fact.duplicate(true)
 		copy.source=id
 		if id==victim and not seen:
@@ -96,22 +98,35 @@ func clear_view(a: Vector2,b: Vector2) -> bool:
 func learn(n: Dictionary,fact: Dictionary) -> bool:
 	if fact.certainty<0.15: return false
 	var known:=belief(n,fact.deed)
-	# Everyone notices what is done to them. Hearing about it after forgetting the details is not news.
-	if known.is_empty() and fact.hops>0 and fact.victim==n.id and tie(n,fact.actor,fact.kind)>0: return false
+	var past: Array=n.past.filter(func(old): return old.deed==fact.deed) if known.is_empty() else []
+	if not past.is_empty(): known=past[0] # Forgotten, but still recognized.
+	# Too long ago to tell whether it was already counted.
+	elif known.is_empty() and fact.hops>0 and fact.victim==n.id and fact.deed<=n.past_deed and tie(n,fact.actor,fact.kind)>0: return false
 	if not known.is_empty():
 		if fact.actor==UNKNOWN or (known.actor!=UNKNOWN and fact.certainty<=known.certainty): return false
 		# The new account replaces the old one, along with the feelings it caused.
 		react(n,known,-1.0)
 		fact.told=[]
 		n.facts.erase(known)
+		n.past.erase(known)
 	n.facts.push_front(fact)
 	react(n,fact,1.0)
 	if n.facts.size()>MAX_FACTS:
 		var drop: int=n.facts.size()-1
 		for i in range(n.facts.size()-1,0,-1):
 			if weight(n,n.facts[i])<weight(n,n.facts[drop]): drop=i
-		n.facts.remove_at(drop)
+		set_aside(n,n.facts.pop_at(drop))
 	return true
+
+# Details that leave recent memory are kept while others may still talk about them, only to recognize
+# the same event and to correct it. They never reach a prompt, a goal or gossip.
+func set_aside(n: Dictionary,fact: Dictionary) -> void:
+	if fact.kind=="refusal": return # Nobody tells these.
+	fact.told=[]
+	n.past.push_front(fact)
+	n.past.sort_custom(func(a,b): return a.deed>b.deed)
+	while not n.past.is_empty() and (n.past.size()>MAX_PAST or sim.day-n.past[-1].day>GRIEVANCE_DAYS):
+		n.past_deed=maxi(n.past_deed,int(n.past.pop_back().deed))
 
 func weight(n: Dictionary,fact: Dictionary) -> float:
 	var value: float={"theft":3.0,"gift":2.0,"repayment":1.0,"return":2.0,"refusal":0.5}[fact.kind]*fact.certainty
@@ -173,7 +188,7 @@ func gossip(n: Dictionary) -> Dictionary:
 	var best: Dictionary={}
 	var top:=0.0
 	for fact in n.facts:
-		if fact.kind=="refusal" or sim.day-fact.day>6: continue
+		if fact.kind=="refusal" or sim.day-fact.day>GRIEVANCE_DAYS: continue
 		if fact.kind=="theft" and (fact.actor==n.id or (fact.actor>=0 and fact.victim!=n.id and opinion(n,fact.actor)>=5.0)): continue # Own guilt, or covering for a friend.
 		var audience:=0
 		for other in sim.npcs:
@@ -506,8 +521,10 @@ func attitudes(n: Dictionary) -> Array:
 	return lines
 
 # --- Saves. Old saves have none of this; damaged values are rejected like any other.
-static func migrate(n: Dictionary) -> void:
-	for key in [["bonds",{}],["facts",[]],["goal",{}]]:
+static func migrate(n: Dictionary,deeds: int) -> void:
+	# Earlier versions did not keep these, so anything up to now may already have been counted.
+	if not n.has("past_deed"): n.past_deed=deeds
+	for key in [["bonds",{}],["facts",[]],["goal",{}],["past",[]]]:
 		if not n.has(key[0]): n[key[0]]=key[1]
 	if n.has("ties"): return
 	n.ties={}
@@ -561,8 +578,8 @@ static func valid(n: Dictionary,count: int,deeds: int) -> bool:
 		for kind in n.ties[key]:
 			if not KINDS.has(kind) or not number(n.ties[key][kind]) or n.ties[key][kind]<0: return false
 			n.ties[key][kind]=int(n.ties[key][kind])
-	if n.facts.size()>MAX_FACTS: return false
-	for fact in n.facts:
+	if n.facts.size()>MAX_FACTS or n.past.size()>MAX_PAST: return false
+	for fact in n.facts+n.past:
 		if not fact is Dictionary or not KINDS.has(fact.get("kind")) or not fact.get("told") is Array or not fact.get("settled") is bool: return false
 		for key in ["deed","actor","victim","source","hops","certainty","day"]:
 			if not number(fact.get(key)): return false

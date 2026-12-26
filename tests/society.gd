@@ -61,6 +61,8 @@ func run() -> void:
 	late_answers()
 	guilt()
 	lasting()
+	forgotten()
+	resting()
 	sightlines()
 	economy()
 	print("RESULT: ",passed," passed / ",failed," failed")
@@ -464,6 +466,93 @@ func lasting() -> void:
 		data.npcs[0].ties=bad
 		if Simulation.new().restore(data): accepted.append(bad)
 	check(accepted.is_empty(),"damaged lasting memory is rejected "+str(accepted))
+
+# Details pushed out of recent memory. An event is recognized by its number, never by who did what.
+func forgotten() -> void:
+	var sim=village()
+	var elara: Dictionary=sim.npcs[0]
+	var bram: Dictionary=sim.npcs[1]
+	var tobyn: Dictionary=sim.npcs[2]
+	Society.adjust(elara,1,"trust",-8)
+	sim.society.act(bram,"steal",elara)
+	elara.action="rest"
+	sim.society.act(bram,"steal",elara)
+	elara.action="work"
+	check(Society.tie(elara,1,"theft")==1 and Society.belief(elara,2).certainty<0.5 and Society.belief(tobyn,2).certainty==1.0,"two thefts: one seen, one only suspected")
+	for n in [bram,tobyn]: n.pos=Vector2(2800,1800)
+	var other: Dictionary=sim.npcs[3]
+	other.pos=elara.pos+Vector2(10,0)
+	for i in 16:
+		elara.food=3
+		sim.society.act(other,"steal",elara)
+	check(Society.belief(elara,2).is_empty(),"the suspicion has left recent memory")
+	var text:=JSON.stringify(sim.serialize())
+	var copy=Simulation.new()
+	check(copy.restore(JSON.parse_string(text)),"forgotten details survive a save")
+	for world in [sim,copy]:
+		var victim: Dictionary=world.npcs[0]
+		var witness: Dictionary=world.npcs[2]
+		var seen: Dictionary=Society.belief(witness,2)
+		var suspected: float=Society.feel(victim,1,"grudge")
+		world.society.tell(witness,{"listeners":[0]},seen)
+		check(Society.belief(victim,2).get("certainty",0.0)>0.5 and Society.tie(victim,1,"theft")==2,"a first reliable account of a different theft is news")
+		check(Society.feel(victim,1,"grudge")>=suspected,"and adds to the grudge")
+		# Push it out again, then hear the same account once more.
+		for i in 16:
+			victim.food=3
+			world.society.act(world.npcs[3],"steal",victim)
+		var before: Array=[Society.tie(victim,1,"theft"),Society.feel(victim,1,"trust"),victim.facts.size()]
+		world.society.tell(witness,{"listeners":[0]},seen)
+		check(Society.belief(victim,2).is_empty() and before==[Society.tie(victim,1,"theft"),Society.feel(victim,1,"trust"),victim.facts.size()],"hearing about the same theft again is not")
+	# A forgotten wrong suspect can still be cleared.
+	sim=village()
+	elara=sim.npcs[0]
+	sim.deeds=1
+	var fact:={"deed":1,"kind":"theft","actor":1,"victim":0,"source":4,"hops":1,"certainty":0.6,"day":1,"told":[],"settled":false}
+	sim.society.learn(elara,fact.duplicate(true))
+	for i in 16:
+		elara.food=3
+		sim.society.act(sim.npcs[2],"steal",elara)
+	fact.actor=4
+	fact.certainty=0.9
+	check(Society.belief(elara,1).is_empty() and sim.society.learn(elara,fact.duplicate(true)) and Society.tie(elara,1,"theft")==0 and Society.tie(elara,4,"theft")==1,"a better account clears a wrong suspect even after the details fade")
+	# Months of trouble stay small and saveable.
+	for i in 300:
+		if i%20==0: sim.day+=1
+		elara.food=3
+		sim.society.act(sim.npcs[2],"steal",elara)
+	copy=Simulation.new()
+	check(elara.past.size()<=Society.MAX_PAST and copy.restore(JSON.parse_string(JSON.stringify(sim.serialize()))) and copy.npcs[0].past==elara.past,"forgotten details stay bounded")
+	fact={"deed":3,"kind":"theft","actor":2,"victim":0,"source":4,"hops":1,"certainty":0.8,"day":1,"told":[],"settled":false}
+	check(not sim.society.learn(elara,fact),"very old news from a known thief is not counted twice")
+	# Saves from before details were kept.
+	var older: Dictionary=JSON.parse_string(text)
+	for n in older.npcs:
+		n.erase("past")
+		n.erase("past_deed")
+	copy=Simulation.new()
+	check(copy.restore(older) and copy.npcs[0].past.is_empty() and copy.npcs[0].past_deed==copy.deeds,"an earlier v0.6 save loads")
+	check(not copy.society.learn(copy.npcs[0],{"deed":1,"kind":"theft","actor":3,"victim":0,"source":4,"hops":1,"certainty":0.8,"day":1,"told":[],"settled":false}),"and does not count what it may have forgotten twice")
+	var accepted: Array=[]
+	for bad in [{},[3],[{"deed":1}]]:
+		var data: Dictionary=JSON.parse_string(text)
+		data.npcs[0].past=bad
+		if Simulation.new().restore(data): accepted.append(bad)
+	check(accepted.is_empty(),"damaged details are rejected "+str(accepted))
+
+# Being handed something is noticed, even while resting. Being robbed is not.
+func resting() -> void:
+	var sim=village()
+	for id in 3: sim.npcs[id].action="rest"
+	var elara: Dictionary=sim.npcs[0]
+	sim.donate(elara)
+	check(elara.facts[0].actor==Society.TRAVELER and Society.tie(elara,Society.TRAVELER,"gift")==1 and Society.feel(elara,Society.TRAVELER,"gratitude")>=5.0,"a resting villager knows who gave them food")
+	check(sim.npcs[1].facts.is_empty(),"resting neighbors do not notice")
+	sim.society.witness("return",1,0)
+	check(elara.facts[0].kind=="return" and elara.facts[0].actor==1,"nor is a returned ration a mystery")
+	sim.npcs[1].food=0
+	sim.society.act(sim.npcs[1],"steal",elara)
+	check(elara.facts[0].kind=="theft" and elara.facts[0].actor==Society.UNKNOWN,"but a theft in their sleep still is")
 
 func sightlines() -> void:
 	# A wall between the witness and the theft.
