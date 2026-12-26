@@ -17,6 +17,7 @@ var speech_volume_button: Button
 const MAX_PLAYER_REQUESTS:=4
 var player_requests: Array[Dictionary]=[]
 var active_speech: Dictionary={}
+var thought_targets: Dictionary={} # Who each option concerned when the model was asked.
 var player:=Realm.SPAWN
 var camera: Camera2D
 var hp:=100
@@ -358,8 +359,10 @@ func give_food() -> void:
 		flash("Gave a ration to "+n.name+".")
 
 func npc_details(n: Dictionary,line: String) -> String:
-	var memory: String="No memories yet." if n.memory.is_empty() else "\n".join(n.memory.slice(0,5))
-	return "“"+line+"”\n\nGoal: "+n.action.capitalize()+"    Food: "+str(n.food)+"    Gold: "+str(n.gold)+"    Bond: "+str(n.affinity)+"\nEnergy: "+str(int(n.reserve))+"/100    Vitality: "+str(int(n.vitality))+"/100\n\nRecent memories\n"+memory
+	var inner: Dictionary=sim.society.inner_state(n)
+	var lines: Array=inner.people+inner.facts+n.memory.slice(0,4)
+	var memory: String="No memories yet." if lines.is_empty() else "\n".join(lines)
+	return "“"+line+"”\n\nGoal: "+Simulation.Society.capital(inner.goal)+"\nNow: "+n.action.capitalize()+"    Food: "+str(n.food)+"    Gold: "+str(n.gold)+"    Bond: "+str(n.affinity)+"\nEnergy: "+str(int(n.reserve))+"/100    Vitality: "+str(int(n.vitality))+"/100\n\nRecent memories\n"+memory
 
 func open_speech() -> void:
 	if modal!="": return
@@ -416,14 +419,19 @@ func perception(n: Dictionary,event: Dictionary) -> Dictionary:
 		if other.alive and other.id!=n.id and sim.speech.hearable(n.pos,other.pos,"talk",terrain):
 			nearby.append(str(other.name)+" ("+str(other.role)+")")
 			if nearby.size()>=3: break
-	return {"speaker":event.get("name",""),"nearby":nearby}
+	var state: Dictionary=sim.society.inner_state(n,event.get("text",""))
+	state.speaker=event.get("name","")
+	state.nearby=nearby
+	return state
 
 func start_thought(n: Dictionary,event: Dictionary,urgent: bool=false) -> bool:
 	active_speech={}
 	if not event.is_empty() and event.depth>=Speech.MAX_DEPTH: return false
 	var heard: String=event.get("text","")
-	if not llm.ask(n,sim.mind.allowed(sim.context(n)),Realm.location_name(n.pos),heard,urgent,perception(n,event)): return false
+	var known:=perception(n,event)
+	if not llm.ask(n,known.options.keys(),Realm.location_name(n.pos),heard,urgent,known): return false
 	active_speech=event.duplicate()
+	thought_targets=known.targets
 	if not event.is_empty(): sim.speech.consume(int(n.id),int(event.id))
 	return true
 
@@ -483,15 +491,16 @@ func llm_answer(id: int,a: String,line: String) -> void:
 	var danger:=false
 	for e in enemies:
 		if e.hp>0 and n.pos.distance_to(e.pos)<145: danger=true
-	if not danger: sim.propose_llm(id,a)
-	# A delayed answer is spoken where the NPC actually is; never inject it into a distant player panel.
 	var to_player: bool=event.get("speaker",0)==-1
+	# Villagers drop stale small talk, along with whatever it made them want to do. The player gets an
+	# answer however slow the phone is.
+	if not event.is_empty() and not to_player and float(event.heard_until)<=sim.speech.time: return
+	if not danger: sim.propose_llm(id,a,thought_targets.get(a,Simulation.Society.UNKNOWN))
+	# A delayed answer is spoken where the NPC actually is; never inject it into a distant player panel.
 	if danger or n.reserve<24:
 		if to_player: flash(n.name+" has more urgent needs right now.")
 		return
 	var depth: int=0 if event.is_empty() else int(event.depth)+1
-	# Villagers drop stale small talk, but the player gets an answer however slow the phone is.
-	if not event.is_empty() and not to_player and float(event.heard_until)<=sim.speech.time: return
 	announce(n,sim.npc_speak(n,line,"talk",depth,false,to_player),to_player)
 
 func llm_fail(reason: String) -> void:

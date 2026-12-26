@@ -6,7 +6,6 @@
 #include <godot_cpp/variant/string.hpp>
 #include <llama.h>
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -131,11 +130,11 @@ public:
     String generate(const String &prompt, const PackedStringArray &allowed) {
         std::lock_guard<std::mutex> lock(guard);
         if (!ctx || allowed.is_empty()) return "";
-        const std::array<std::string, 7> legal = {"work","eat","rest","socialize","travel","shelter","trade"};
         std::string alternatives;
         for (int i=0; i<allowed.size(); ++i) {
             std::string a = allowed[i].utf8().get_data();
-            if (std::find(legal.begin(), legal.end(), a) == legal.end()) return "";
+            // The game decides which actions exist. Plain lowercase words cannot alter the grammar.
+            if (a.empty() || a.size() > 16 || !std::all_of(a.begin(), a.end(), [](char c) { return c >= 'a' && c <= 'z'; })) return "";
             if (!alternatives.empty()) alternatives += " | ";
             alternatives += "\"" + a + "\"";
         }

@@ -1,6 +1,8 @@
 extends SceneTree
-## 30 days at 60 steps per second, as played. Usage: --script tests/longrun.gd -- --test --seed=1 [--days=30] [--socialize-every=18]
+## 30 days at 60 steps per second, as played. Usage: --script tests/longrun.gd -- --test --seed=1 [--days=30] [--socialize-every=18] [--choose-every=18] [--scarce=1]
 ## --socialize-every: every N seconds the next villager is told to socialize, as Qwen3 tends to choose.
+## --choose-every: the same, but with a random pick from what the LLM would be offered.
+## --scarce: every night all markets empty and half of everyone's food spoils. Deaths are then legitimate.
 ## Deaths are allowed. Dying with food in reach, or never getting a turn, is not.
 const Simulation=preload("res://scripts/simulation.gd")
 const MAX_WAIT:=90.0 # The longest road takes about 45 s on foot.
@@ -30,7 +32,17 @@ func run() -> void:
 	var longest:=0.0
 	var last: Array[float]=[]
 	var dead: Array[int]=[]
-	var every:=option("socialize-every",0)
+	var choosing:=option("choose-every",0)
+	var every:=maxi(option("socialize-every",0),choosing)
+	var scarce:=option("scarce",0)>0
+	var today: int=sim.day
+	var start_food: int=sim.total("food")
+	var start_gold: int=sim.total("gold")
+	var verbs: Dictionary={}
+	var events: Dictionary={}
+	var seen:=0
+	var pick:=RandomNumberGenerator.new()
+	pick.seed=option("seed",1)
 	var next_proposal:=0.0
 	var cursor:=0
 	for n in sim.npcs: last.append(0.0)
@@ -45,17 +57,39 @@ func run() -> void:
 			# Like the game: the next living villager who may socialize.
 			for i in sim.npcs.size():
 				var target: int=(cursor+i)%sim.npcs.size()
-				if sim.propose_llm(target,"socialize"):
+				var verb:="socialize"
+				if choosing>0 and sim.npcs[target].alive:
+					var offered: Array=sim.society.shortlist(sim.npcs[target]).keys()
+					verb=offered[pick.randi_range(0,offered.size()-1)]
+				if sim.propose_llm(target,verb):
 					cursor=target+1
 					break
+		if scarce and sim.day!=today:
+			today=sim.day
+			for m in sim.markets:
+				sim.ledger.food_spoiled+=int(m.food)
+				m.food=0
+			for person in sim.npcs:
+				var lost: int=int(person.food)/2
+				person.food-=lost
+				sim.ledger.food_spoiled+=lost
+		for i in mini(sim.noted-seen,sim.chronicle.size()):
+			var line: String=sim.chronicle[-1-i]
+			# "told" comes first: gossip quotes the other events.
+			for kind in ["told","asked","gave food","stole","accused","returned","innocent"]:
+				if line.contains(kind):
+					events[kind]=int(events.get(kind,0))+1
+					break
+		seen=sim.noted
 		if sim.turn==turn: continue
+		if sim.total_actions!=actions: verbs[sim.npcs[id].action]=int(verbs.get(sim.npcs[id].action,0))+1
 		var n: Dictionary=sim.npcs[id]
 		if not n.alive:
 			if dead.has(id): continue
 			dead.append(id)
 			var affordable: bool=sim.markets[n.village].food>0 and n.gold>=sim.food_price(n.village)
 			print("DEATH: day ",sim.day," ",n.name," food ",n.food," gold ",n.gold)
-			if n.food>0 or affordable or every>0: fail("%s starved on day %d with food in reach" % [n.name,sim.day])
+			if n.food>0 or affordable or (every>0 and not scarce): fail("%s starved on day %d with food in reach" % [n.name,sim.day])
 			continue
 		if sim.total_actions!=actions: last[id]=time
 		longest=maxf(longest,time-last[id])
@@ -63,6 +97,13 @@ func run() -> void:
 			fail("%s made no decision for %d s at %s, target %s" % [n.name,int(MAX_WAIT),n.pos,n.target])
 			last[id]=time
 	print("LONGRUN: seed ",option("seed",1),", ",days," days, ",18-dead.size()," alive, ",sim.total_actions," actions, ",sim.llm_actions," from the LLM, longest wait ",snappedf(longest,.1)," s")
+	# Nothing may appear or vanish except through the world's own rules.
+	var food: int=start_food+sim.ledger.food_made-sim.ledger.food_eaten-sim.ledger.food_spoiled
+	var gold: int=start_gold+sim.ledger.gold_made
+	if sim.total("food")!=food: fail("food is not conserved: %d, expected %d" % [sim.total("food"),food])
+	if sim.total("gold")!=gold: fail("gold is not conserved: %d, expected %d" % [sim.total("gold"),gold])
+	print("ACTIONS: ",verbs)
+	print("SOCIAL: ",events," | food ",sim.total("food")," gold ",sim.total("gold"))
 	print("RESULT: ","passed" if problems==0 else "%d problems" % problems)
 	game.queue_free()
 	await process_frame

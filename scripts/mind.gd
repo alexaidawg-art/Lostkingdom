@@ -8,7 +8,12 @@ const FALLBACK := {
 	"socialize":"Come share a story with me.",
 	"travel":"I wonder what lies beyond the road.",
 	"shelter":"The shadows are not safe.",
-	"trade":"A fair trade keeps us alive."
+	"trade":"A fair trade keeps us alive.",
+	# The village mind was trained before these existed, so they always use the line here.
+	"ask":"I must find someone who can spare some food.",
+	"give":"Someone needs this food more than I do.",
+	"steal":"Leave me be. I have nothing to say.",
+	"confront":"I have a matter to settle with someone."
 }
 var tokens: Array = []
 var vocab := {}
@@ -93,7 +98,7 @@ func choose(context: Array) -> String:
 	return action
 
 func speak(context: Array, action: String) -> String:
-	if not ready: return FALLBACK.get(action,"The roads are long.")
+	if not ready or not vocab.has("@"+action): return FALLBACK.get(action,"The roads are long.")
 	var prev: int = vocab["<bos>"]
 	var last: int = vocab["@"+action]
 	var words: Array[String] = []
