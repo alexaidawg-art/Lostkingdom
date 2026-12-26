@@ -475,9 +475,21 @@ static func number(value) -> bool:
 static func restore_thefts(data,rows: Array,deeds: int):
 	var result: Dictionary={}
 	if data==null:
+		var accused: Array=[]
+		var repaid: Array=[] # Newest first, by [thief, victim, deed].
 		for n in rows:
 			for fact in n.facts:
 				if fact.kind=="theft" and fact.actor==n.id: result[str(fact.deed)]={"thief":fact.actor,"victim":fact.victim,"day":fact.day,"returned":false}
+				if fact.kind=="theft" and fact.victim==n.id and fact.settled: accused.append(str(fact.deed))
+				if fact.kind=="return" and not repaid.has([fact.actor,fact.victim,fact.deed]): repaid.append([fact.actor,fact.victim,fact.deed])
+		for payment in repaid:
+			var latest:=0
+			for key in result:
+				if result[key].thief==payment[0] and result[key].victim==payment[1] and int(key)<payment[2] and accused.has(key): latest=maxi(latest,int(key))
+			if latest>0: result[str(latest)].returned=true
+		# Accused, but whether it was repaid is unknown: keep no record rather than a wrong one.
+		for key in accused:
+			if result.has(key) and not result[key].returned: result.erase(key)
 		return result
 	if not data is Dictionary: return null
 	for key in data:
