@@ -44,7 +44,7 @@ Known limits:
 
 ## v0.6: Honest villagers, lasting memory and finite coins
 - **Honest replies:** when someone asks for gold or food, the prompt includes the villager's answer. A reply that still promises something villagers cannot do is replaced by a labeled stock phrase. Only common wordings are recognized.
-- **Lasting memory:** each villager counts what each person did to them. The count outlives the details, so a gift from day 2 still matters on day 40.
+- **Lasting memory:** each villager counts what each person did to them. The count outlives the details, so a gift from day 2 still matters on day 40. Up to 64 forgotten events from the last six days are kept privately, so a retold event is recognized by its number, a different one still counts, and a wrong suspect can still be cleared.
 - **Finite coins:** coins only change hands. The market pays farmers for food and others for goods, while it has coins and room. Farmers buy goods as tools, which wear out; without one they harvest a third as much.
 - **Foraging:** a hungry villager with nothing to sell looks for wild food, which often fails.
 - **Result:** in normal 30-day runs people now ask, give, steal, accuse and gossip without a prepared scene.
