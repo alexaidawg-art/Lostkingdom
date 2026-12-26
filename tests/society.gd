@@ -258,6 +258,20 @@ func errand_scene():
 	sim.intents[0]={"verb":"give","who":2,"tries":0}
 	return sim
 
+func walking_scene(verb: String):
+	var sim=errand_scene()
+	var elara: Dictionary=sim.npcs[0]
+	sim.npcs[2].pos=elara.pos+Vector2(200,0)
+	sim.npcs[2].target=sim.npcs[2].pos
+	elara.target=sim.npcs[2].pos
+	elara.timer=260.0
+	elara.action=verb
+	sim.intents[0].verb=verb
+	if verb=="confront":
+		sim.deeds=1
+		sim.society.learn(elara,{"deed":1,"kind":"theft","actor":2,"victim":0,"source":0,"hops":0,"certainty":1.0,"day":1,"told":[],"settled":false})
+	return sim
+
 func errands() -> void:
 	var sim=errand_scene()
 	take_turn(sim,0)
@@ -286,6 +300,33 @@ func errands() -> void:
 	sim.npcs[2].pos+=Vector2(60,0)
 	take_turn(sim,0)
 	check(sim.npcs[2].food==0 and sim.intents.has(0) and sim.npcs[0].target.distance_to(sim.npcs[2].pos)<20,"a recipient who moved nearby is followed")
+	# Still on the way, 200 steps from the target and making progress.
+	wrong=[]
+	cases={
+		"exhausted":func(s): s.npcs[0].fatigue=0.95,
+		"night":func(s): s.hour=23.0,
+		"hungry, last ration":func(s): s.npcs[0].merge({"food":1,"reserve":38.0},true),
+		"hungry, no ration":func(s): s.npcs[0].merge({"food":0,"reserve":20.0},true),
+		"recipient fed":func(s): s.npcs[2].merge({"food":3,"reserve":90.0},true),
+	}
+	for verb in ["give","confront"]:
+		for label in cases:
+			sim=walking_scene(verb)
+			cases[label].call(sim)
+			take_turn(sim,0)
+			if verb=="confront" and label=="recipient fed":
+				if not sim.intents.has(0): wrong.append("confrontation dropped for no reason")
+			elif sim.intents.has(0) or sim.npcs[0].action==verb: wrong.append([verb,label,sim.npcs[0].action])
+			if label in ["exhausted","night"] and sim.npcs[0].action!="rest": wrong.append([label,"did not rest"])
+	check(wrong.is_empty(),"an errand is dropped on the way when circumstances change "+str(wrong))
+	sim=walking_scene("give")
+	take_turn(sim,0)
+	check(sim.intents.has(0) and sim.npcs[0].target.distance_to(sim.npcs[0].pos)>150,"and otherwise continues")
+	sim=walking_scene("give")
+	sim.intents.clear()
+	sim.npcs[0].merge({"action":"travel","fatigue":0.95,"reserve":40.0,"food":2},true)
+	take_turn(sim,0)
+	check(sim.npcs[0].action=="travel" and sim.npcs[0].food==1 and sim.npcs[0].target.distance_to(sim.npcs[0].pos)>150,"ordinary travel goes on, with a meal on the road")
 	sim=errand_scene()
 	sim.npcs[0].food=1
 	sim.society.act(sim.npcs[0],"give",sim.npcs[2])
@@ -367,6 +408,21 @@ func guilt() -> void:
 	earlier.erase("thefts")
 	copy=Simulation.new()
 	check(copy.restore(earlier) and copy.thefts.size()>0,"a save from before the record loads")
+	# One theft paid back, one accused without repayment, one never raised.
+	sim=village()
+	sim.npcs[2].food=2
+	sim.npcs[0].food=6
+	sim.society.act(sim.npcs[2],"steal",sim.npcs[0])
+	sim.society.act(sim.npcs[0],"confront",sim.npcs[2])
+	sim.npcs[2].food=0
+	sim.society.act(sim.npcs[2],"steal",sim.npcs[0])
+	sim.society.act(sim.npcs[0],"confront",sim.npcs[2])
+	sim.society.act(sim.npcs[2],"steal",sim.npcs[1])
+	earlier=JSON.parse_string(JSON.stringify(sim.serialize()))
+	var truth: Dictionary=sim.thefts
+	earlier.erase("thefts")
+	copy=Simulation.new()
+	check(copy.restore(earlier) and truth.size()==3 and copy.thefts.size()==2 and copy.thefts.has("1") and copy.thefts["1"].returned and copy.thefts.has("4") and not copy.thefts["4"].returned,"it keeps known repayments and leaves unclear cases out "+str(copy.thefts))
 
 func lasting() -> void:
 	var sim=village()

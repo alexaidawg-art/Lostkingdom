@@ -189,6 +189,12 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 		gap=0.0
 	n.timer=gap if gap>12 and not danger else 0.0
 	if danger: intents.erase(int(n.id))
+	elif intents.has(int(n.id)) and not society.can(n,intents[int(n.id)].verb,npcs[intents[int(n.id)].who]):
+		# On the way to someone, but it no longer makes sense: stop here and decide again.
+		intents.erase(int(n.id))
+		n.target=n.pos
+		n.timer=0.0
+		gap=0.0
 	if gap>12 and not danger:
 		if n.reserve<45 and n.food>0:
 			# Eating on the road is allowed; the traveler retains their destination.
