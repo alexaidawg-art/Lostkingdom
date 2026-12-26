@@ -52,7 +52,7 @@ jobs:
           mkdir -p "$XDG_DATA_HOME/godot/export_templates"
           mv "$RUNNER_TEMP/godot-templates/templates" "$XDG_DATA_HOME/godot/export_templates/${GODOT_VERSION}.stable"
       # Android only updates an app in place, keeping its saves, if the signing key is the same.
-      # Without the DEBUG_KEYSTORE_BASE64 repository secret, each build gets a new key.
+      # Without the DEBUG_KEYSTORE_BASE64 repository secret, each build gets a new key and a different name.
       - name: Configure SDK and debug signing key
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -144,7 +144,12 @@ jobs:
           ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/dialogue.log
           { echo '```'; grep -E '^(EVAL|  )' /tmp/dialogue.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Export signed debug APK
+        env:
+          HAS_PERMANENT_KEY: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
+          # Public fingerprint of the permanent key's certificate.
+          PERMANENT_CERT: 890872b06130e0d360dfa0c29a3c68c2a346291c98b58efa535cb57d6c7e6298
         run: |
+          set -o pipefail
           mkdir -p build
           godot --headless --path . --export-debug Android build/LostKingdom.apk
           test -s build/LostKingdom.apk
@@ -156,10 +161,21 @@ jobs:
           ! grep -F 'SmolLM2-135M-Instruct-Q4_K_M.gguf' /tmp/apk-files.txt
           ! grep -F 'libkingdom_llama.linux.x86_64.so' /tmp/apk-files.txt
           echo "APK contains ARM64 native runtime and GGUF."
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs build/LostKingdom.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs build/LostKingdom.apk | tee /tmp/signature.txt
+          # A build signed with any other key cannot update an installed game, so it is never published
+          # under the usual name.
+          if grep -qF "certificate SHA-256 digest: $PERMANENT_CERT" /tmp/signature.txt; then
+            echo "APK_NAME=LostKingdom-Qwen3-Android-debug" >> "$GITHUB_ENV"
+          elif [[ "$HAS_PERMANENT_KEY" == true ]]; then
+            echo "::error::The APK was not signed with the permanent key. Check DEBUG_KEYSTORE_BASE64."
+            exit 1
+          else
+            echo "::warning::DEBUG_KEYSTORE_BASE64 is not available, so this APK has a temporary key."
+            echo "APK_NAME=LostKingdom-TEMPORARY-KEY-do-not-update" >> "$GITHUB_ENV"
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: LostKingdom-Qwen3-Android-debug
+          name: ${{ env.APK_NAME }}
           path: build/LostKingdom.apk
           if-no-files-found: error
           retention-days: 14

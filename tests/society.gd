@@ -56,6 +56,10 @@ func run() -> void:
 	kindness()
 	choices()
 	saves()
+	stock_lines()
+	errands()
+	late_answers()
+	guilt()
 	print("RESULT: ",passed," passed / ",failed," failed")
 	terrain.queue_free()
 	await process_frame
@@ -225,6 +229,142 @@ func choices() -> void:
 	var prompt: String=LocalLLM.build_native_prompt(LocalLLM.situation_for(tobyn,"Briarwick","Hello",sim.society.inner_state(tobyn),offered.keys()))
 	check("You hope to %s, but" % sim.society.goal_text(tobyn,sim.society.current_goal(tobyn)) in prompt and prompt.length()<2600,"the prompt states the goal and stays short (%d characters)" % prompt.length())
 
+# Every action has a stock line, with the village mind loaded or not.
+func stock_lines() -> void:
+	var sim=village()
+	var silent: Array=[]
+	for ready in [true,false]:
+		sim.mind.ready=ready and sim.mind.ready
+		for verb in Society.VERBS+["work","deceased"]:
+			if sim.mind.speak(sim.context(sim.npcs[0]),verb).length()<8: silent.append([verb,ready])
+	check(sim.mind.vocab.size()>0 and silent.is_empty(),"every action has a stock line "+str(silent))
+
+# Runs villager `id`'s real turn.
+func take_turn(sim,id: int,enemies: Array=[]) -> void:
+	sim.cursor=id
+	sim.clock=0.65
+	sim.advance(0.0,enemies,terrain)
+
+# Elara (0) has arrived to give food to starving Tobyn (2).
+func errand_scene():
+	var sim=village()
+	starve(sim.npcs[2])
+	sim.npcs[2].pos=sim.npcs[0].pos+Vector2(20,0)
+	sim.npcs[2].target=sim.npcs[2].pos
+	sim.npcs[0].food=4
+	sim.intents[0]={"verb":"give","who":2,"tries":0}
+	return sim
+
+func errands() -> void:
+	var sim=errand_scene()
+	take_turn(sim,0)
+	check(sim.npcs[0].food==3 and sim.npcs[2].food==1,"an errand that still makes sense is finished")
+	var wrong: Array=[]
+	var cases:={
+		"hungry, with one ration":func(s): s.npcs[0].merge({"food":1,"reserve":38.0},true),
+		"down to the last ration":func(s): s.npcs[0].food=1,
+		"exhausted":func(s): s.npcs[0].fatigue=0.9,
+		"night":func(s): s.hour=23.0,
+		"recipient fed":func(s): s.npcs[2].merge({"food":3,"reserve":90.0},true),
+		"recipient dead":func(s): s.npcs[2].alive=false,
+		"recipient left":func(s): s.npcs[2].merge({"pos":Vector2(1050,1110),"village":1},true),
+	}
+	for label in cases:
+		sim=errand_scene()
+		cases[label].call(sim)
+		var theirs: int=sim.npcs[2].food
+		take_turn(sim,0)
+		if sim.npcs[2].food!=theirs or sim.intents.has(0) or sim.npcs[0].action=="give": wrong.append(label)
+	check(wrong.is_empty(),"an errand is dropped when circumstances change "+str(wrong))
+	sim=errand_scene()
+	take_turn(sim,0,[{"hp":10,"pos":sim.npcs[0].pos}])
+	check(sim.npcs[0].action=="shelter" and not sim.intents.has(0) and sim.npcs[2].food==0,"danger cancels an errand for good")
+	sim=errand_scene()
+	sim.npcs[2].pos+=Vector2(60,0)
+	take_turn(sim,0)
+	check(sim.npcs[2].food==0 and sim.intents.has(0) and sim.npcs[0].target.distance_to(sim.npcs[2].pos)<20,"a recipient who moved nearby is followed")
+	sim=errand_scene()
+	sim.npcs[0].food=1
+	sim.society.act(sim.npcs[0],"give",sim.npcs[2])
+	check(sim.npcs[0].food==1,"nobody gives away their last ration")
+
+func late_answers() -> void:
+	var sim=village()
+	var elara: Dictionary=sim.npcs[0]
+	elara.reserve=85.0
+	check(not sim.society.shortlist(elara).has("travel") and not offer(sim,0,"travel").is_empty() and not sim.propose_llm(0,"travel"),"a possible but much worse option is refused")
+	# Bram may chat when asked, but becomes hungry before his turn comes.
+	var bram: Dictionary=sim.npcs[1]
+	check(sim.propose_llm(1,"socialize"),"a comparable option is accepted")
+	bram.food=0
+	bram.reserve=35.0
+	bram.hunger=0.65
+	bram.gold=0
+	bram.goods=0
+	sim.decide(bram,false)
+	check(bram.action!="socialize" and sim.llm_actions==0,"it is dropped if it stops being comparable before the villager's turn (%s)" % bram.action)
+	# Asked about helping Tobyn; by the time the answer arrives, Elara is the one in need.
+	sim=village()
+	bram=sim.npcs[1]
+	bram.food=9
+	bram.relations={"0":10,"2":10}
+	starve(sim.npcs[2])
+	check(sim.society.inner_state(bram).targets.get("give",-9)==2 and sim.propose_llm(1,"give",2),"an answer about a person keeps that person")
+	sim.npcs[2].food=2
+	starve(sim.npcs[0])
+	check(offer(sim,1,"give").who==0 and not sim.propose_llm(1,"give",2),"a late answer about someone else is refused")
+	sim.decide(bram,false)
+	check(sim.llm_actions==0,"and so is one already waiting")
+
+func guilt() -> void:
+	var sim=village()
+	var elara: Dictionary=sim.npcs[0]
+	var bram: Dictionary=sim.npcs[1]
+	var tobyn: Dictionary=sim.npcs[2]
+	sim.society.act(bram,"steal",elara)
+	var deed: int=sim.deeds
+	elara.pos+=Vector2(900,0)
+	tobyn.food=20
+	for i in 16: sim.society.act(bram,"steal",tobyn)
+	elara.pos-=Vector2(900,0)
+	check(Society.belief(bram,deed).is_empty() and Society.belief(elara,deed).certainty==1.0,"a busy thief can forget one theft while the victim remembers")
+	var text:=JSON.stringify(sim.serialize())
+	var copy=Simulation.new()
+	check(copy.restore(JSON.parse_string(text)) and copy.thefts==sim.thefts,"what really happened survives a save")
+	for world in [sim,copy]:
+		world.speech_terrain=terrain
+		world.society.act(world.npcs[0],"confront",world.npcs[1])
+	check(not sim.chronicle.any(func(line): return line.contains("innocent")) and elara.food==2 and copy.npcs[0].food==2,"forgetting does not make a thief innocent, before or after loading")
+	# Told again after forgetting it was settled.
+	var food: int=elara.food
+	Society.belief(elara,deed).settled=false
+	sim.society.act(elara,"confront",bram)
+	check(elara.food==food,"a theft is repaid only once")
+	check(not str(sim.society.inner_state(sim.npcs[3])).contains("Bram") and sim.npcs[3].facts.is_empty(),"the record does not tell anyone who did it")
+	# A mistaken accusation is still a mistake.
+	sim=village()
+	starve(sim.npcs[2])
+	sim.npcs[0].action="rest"
+	sim.society.act(sim.npcs[2],"steal",sim.npcs[0])
+	sim.npcs[0].facts[0].actor=1
+	sim.society.act(sim.npcs[0],"confront",sim.npcs[1])
+	check(sim.chronicle.any(func(line): return line=="D1 12:00 Bram was innocent") and Society.feel(sim.npcs[1],0,"grudge")>0,"a wrong accusation still finds an innocent villager")
+	for i in 3:
+		sim.day+=3
+		sim.npcs[0].food=5
+		sim.society.act(sim.npcs[2],"steal",sim.npcs[0])
+	check(sim.thefts.size()==3,"old thefts leave the record")
+	var accepted: Array=[]
+	for bad in [7,{"x":{}},{"1":4},{"999":{"thief":1,"victim":0,"day":1,"returned":false}},{"1":{"thief":99,"victim":0,"day":1,"returned":false}},{"1":{"thief":1,"victim":0,"day":1,"returned":"no"}}]:
+		var data: Dictionary=JSON.parse_string(text)
+		data.thefts=bad
+		if Simulation.new().restore(data): accepted.append(bad)
+	check(accepted.is_empty(),"a damaged record is rejected "+str(accepted))
+	var earlier: Dictionary=JSON.parse_string(text)
+	earlier.erase("thefts")
+	copy=Simulation.new()
+	check(copy.restore(earlier) and copy.thefts.size()>0,"a save from before the record loads")
+
 func saves() -> void:
 	var sim=village()
 	starve(sim.npcs[2])
@@ -236,6 +376,7 @@ func saves() -> void:
 	check(JSON.parse_string(text).npcs[2].action=="socialize","saves use only actions older versions know")
 	var old: Dictionary=JSON.parse_string(text)
 	old.erase("deeds")
+	old.erase("thefts")
 	for n in old.npcs:
 		for key in ["bonds","facts","goal"]: n.erase(key)
 	old.npcs[0].relations={"1":7}

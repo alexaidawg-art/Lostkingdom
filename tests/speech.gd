@@ -88,6 +88,20 @@ func replies(game) -> void:
 	game.simple_reply(n,sim.speak(-1,"Traveler",game.player,"Hello"))
 	check(not answered.call() and "urgent" in game.notice.text,"a villager in need does not answer, and the player is told")
 	n.reserve=90.0
+	# An answer to small talk that arrives too late neither speaks nor acts. One in time does both.
+	fresh.call()
+	sim.hour=12.0
+	n.merge({"fatigue":0.0,"food":3,"hunger":0.1},true)
+	var results: Array=[]
+	for late in [true,false]:
+		sim.llm_proposals.clear()
+		var offered: Dictionary=sim.society.inner_state(n)
+		var verb: String=offered.options.keys()[0]
+		game.thought_targets=offered.targets
+		game.active_speech={"speaker":1,"depth":0,"heard_until":sim.speech.time+(-1.0 if late else 5.0)}
+		game.llm_answer(int(n.id),verb,"The harvest was good.")
+		results.append(sim.llm_proposals.has(int(n.id)))
+	check(results==[false,true],"an expired conversation leaves no action behind "+str(results))
 
 func memories(terrain) -> void:
 	var gift:="The traveler gave me a ration."

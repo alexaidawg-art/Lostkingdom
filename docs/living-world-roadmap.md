@@ -24,11 +24,13 @@ How a decision is made, in `scripts/society.gd` and `Simulation.decide()`:
 1. **Hard limits** (`mind.allowed`): danger, exhaustion, night, and hunger that can be fixed at once leave no choice.
 2. **Goals:** each villager keeps a goal from occupation and personality until it is met (store food, save coins, visit a village, befriend someone). Pressing ones come first: survive, find a thief, confront them, repay a kindness.
 3. **Scored options:** feasible actions are scored from needs, resources, goal, personality and relationships. The embedded model's habit is a small bonus.
-4. **LLM choice:** Qwen3 is offered at most three options within 0.2 of the best score, with reasons. Below 25 energy it is not consulted. Its words never create a belief, a feeling or an item.
+4. **LLM choice:** Qwen3 is offered at most three options within 0.2 of the best score, with reasons. The choice is checked again when the answer arrives and when the villager acts, including who it concerns. Below 25 energy it is not consulted. Its words never create a belief, a feeling or an item.
 
 - **Relationships:** friendship, trust, gratitude, fear and grudges for each person, the Traveler included.
 - **Beliefs:** who did what to whom, who said so, how many mouths it passed through, and how certain it is. A victim who was asleep does not know the thief; an old grudge can make the wrong suspect. Close friends of a thief keep quiet.
 - **Exchanges:** ask, buy from a neighbor, give, repay, steal, return. One function moves items; none are created.
+- **Errands:** needs, possessions and the other person are checked again on arrival. Danger, exhaustion, night or urgent hunger cancels an errand, and nobody gives away their last ration.
+- **Guilt:** a private record of recent thefts decides whether an accused villager did it, because beliefs can be wrong or forgotten. It never reaches a prompt or another villager.
 - **Saves:** still version 1. Older saves load, and damaged beliefs, feelings or goals are rejected.
 
 `tests/stolen_bread.gd` sets only starting conditions (blight, a starving wanderer, neighbors with a little food) and reports what happens over 24 runs.

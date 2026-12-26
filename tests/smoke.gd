@@ -48,16 +48,18 @@ func run() -> void:
 	var sim=Simulation.new()
 	check(sim.npcs.size()==18 and sim.markets.size()==6,"six settlements and eighteen named residents")
 	var tested=Simulation.new()
-	var candidate: Dictionary=tested.npcs[0]
+	var candidate: Dictionary=tested.npcs[1]
+	candidate.fatigue=0.0; candidate.reserve=90.0; candidate.hunger=0.1
 	var total_before: int=tested.total_actions
-	check(tested.propose_llm(0,"rest") and tested.total_actions==total_before,"LLM queues rather than performing bonus actions")
+	check(tested.propose_llm(1,"socialize") and tested.total_actions==total_before,"LLM queues rather than performing bonus actions")
 	tested.decide(candidate,false)
-	check(candidate.action=="rest" and tested.llm_actions==1 and tested.total_actions==total_before+1,"LLM proposal consumed during normal decision")
-	tested.propose_llm(0,"work")
+	check(candidate.action=="socialize" and tested.llm_actions==1 and tested.total_actions==total_before+1,"LLM proposal consumed during normal decision")
+	check(tested.propose_llm(1,"work"),"a comparable proposal waits for the next decision")
 	candidate.reserve=10; candidate.hunger=.9
 	tested.decide(candidate,false)
 	check(candidate.action=="eat" and tested.llm_actions==1,"stale LLM proposal cannot override urgent hunger")
-	tested.propose_llm(0,"rest")
+	candidate.fatigue=0.0; candidate.reserve=90.0; candidate.hunger=0.1; candidate.food=2
+	check(tested.propose_llm(1,"socialize"),"and another can follow")
 	tested.turn+=tested.npcs.size()*3
 	tested.decide(candidate,false)
 	check(tested.llm_actions==1 and tested.llm_proposals.is_empty(),"expired LLM proposals cannot affect later turns")

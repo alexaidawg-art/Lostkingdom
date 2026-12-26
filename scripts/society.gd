@@ -5,6 +5,7 @@ extends RefCounted
 const Realm = preload("res://scripts/realm.gd")
 const TRAVELER:=-1
 const UNKNOWN:=-2
+const ANYONE:=-3
 const VERBS := ["ask","steal","give","confront"] # Actions done to a particular person.
 const FEELINGS := ["trust","gratitude","fear","grudge"] # Friendship is npc.relations (npc.affinity for the Traveler).
 const KINDS := ["theft","gift","repayment","refusal","return"]
@@ -12,6 +13,7 @@ const GOALS := ["store","save","explore","befriend"]
 const REACH:=48.0
 const SIGHT:=150.0
 const MAX_FACTS:=16
+const GRIEVANCE_DAYS:=6 # How long a theft is worth confronting someone about.
 # Below this energy, with nothing to eat, survival decides and the LLM is not consulted.
 const STARVING:=25.0
 # Options scoring this close to the best are comparable, so the LLM may choose between them.
@@ -61,6 +63,10 @@ static func belief(n: Dictionary,deed: int) -> Dictionary:
 func witness(kind: String,actor: int,victim: int) -> void:
 	sim.deeds+=1
 	var fact:={"deed":sim.deeds,"kind":kind,"actor":actor,"victim":victim,"source":0,"hops":0,"certainty":1.0,"day":sim.day,"told":[],"settled":false}
+	if kind=="theft":
+		for key in sim.thefts.keys():
+			if sim.day-sim.thefts[key].day>GRIEVANCE_DAYS: sim.thefts.erase(key)
+		sim.thefts[str(sim.deeds)]={"thief":actor,"victim":victim,"day":sim.day,"returned":false}
 	var place: Vector2=sim.npcs[victim].pos
 	for n in sim.npcs:
 		if not n.alive: continue
@@ -196,7 +202,7 @@ func recalled(n: Dictionary,fact: Dictionary) -> String:
 func current_goal(n: Dictionary) -> Dictionary:
 	if n.food==0 and n.reserve<45: return {"kind":"survive","who":UNKNOWN,"amount":0,"day":sim.day}
 	for fact in n.facts:
-		if fact.kind!="theft" or fact.victim!=n.id or fact.settled or sim.day-fact.day>6: continue
+		if fact.kind!="theft" or fact.victim!=n.id or fact.settled or sim.day-fact.day>GRIEVANCE_DAYS: continue
 		if fact.actor==UNKNOWN: return {"kind":"find_thief","who":UNKNOWN,"amount":fact.deed,"day":fact.day}
 		if fact.certainty>=0.5 and sim.npcs[fact.actor].alive: return {"kind":"confront","who":fact.actor,"amount":fact.deed,"day":fact.day}
 	for key in n.bonds:
@@ -276,25 +282,42 @@ func candidates(n: Dictionary,danger: bool=false) -> Array:
 	options.sort_custom(func(a,b): return a.score>b.score)
 	return options
 
+# Whether doing this to that person is possible and sensible right now.
+func can(n: Dictionary,verb: String,other: Dictionary) -> bool:
+	if sim.mind.allowed(sim.context(n)).size()==1: return false # Exhaustion, night or urgent hunger.
+	return near(n,other) and suits(n,verb,other,current_goal(n))
+
+func near(n: Dictionary,other: Dictionary) -> bool:
+	return other.alive and other.id!=n.id and other.village==n.village and n.pos.distance_to(other.pos)<=260.0
+
+func suits(n: Dictionary,verb: String,other: Dictionary,goal: Dictionary) -> bool:
+	match verb:
+		"ask": return goal.kind=="survive" and other.food>=2 and not refused_today(n,other.id)
+		# Nobody steals while they have food or coins to buy it.
+		"steal": return goal.kind=="survive" and n.reserve<STARVING and other.food>=1
+		# Nobody gives away their last ration.
+		"give": return n.food>=2 and n.reserve>=40 and ((goal.kind=="repay" and goal.who==other.id) or (other.food==0 and other.reserve<40))
+		"confront": return goal.kind=="confront" and goal.who==other.id
+	return false
+
 func people(n: Dictionary,goal: Dictionary,hungry: bool,add: Callable) -> void:
 	var donor: Dictionary={}
 	var mark: Dictionary={}
 	var needy: Dictionary={}
 	for other in sim.npcs:
-		if not other.alive or other.id==n.id or other.village!=n.village or n.pos.distance_to(other.pos)>260.0: continue
-		if other.food>=2 and not refused_today(n,other.id) and (donor.is_empty() or opinion(n,other.id)>opinion(n,donor.id)): donor=other
-		if other.food>=1 and (mark.is_empty() or opinion(n,other.id)<opinion(n,mark.id)): mark=other
-		if other.food==0 and other.reserve<40 and (needy.is_empty() or opinion(n,other.id)>opinion(n,needy.id)): needy=other
+		if not near(n,other): continue
+		if suits(n,"ask",other,goal) and (donor.is_empty() or opinion(n,other.id)>opinion(n,donor.id)): donor=other
+		if suits(n,"steal",other,goal) and (mark.is_empty() or opinion(n,other.id)<opinion(n,mark.id)): mark=other
+		if suits(n,"give",other,goal) and (needy.is_empty() or opinion(n,other.id)>opinion(n,needy.id)): needy=other
 	if hungry:
 		if not donor.is_empty(): add.call("ask",0.72+clampf(opinion(n,donor.id)*0.01,-0.2,0.2),"ask %s for food" % donor.name,int(donor.id))
-		# Desperation against conscience. Nobody steals while they have food or coins to buy it.
-		if not mark.is_empty() and n.reserve<STARVING:
+		# Desperation against conscience.
+		if not mark.is_empty():
 			add.call("steal",0.55+(STARVING-n.reserve)/STARVING*0.45-honesty(n)*0.3-maxf(0.0,opinion(n,mark.id))*0.02+(0.1 if mark.action=="rest" else 0.0),"take food from %s" % mark.name,int(mark.id))
 		return
-	if n.food>=2 and n.reserve>=40:
-		if goal.kind=="repay" and sim.npcs[goal.who].village==n.village: add.call("give",0.8,"repay %s with food" % name_of(goal.who),int(goal.who))
-		elif not needy.is_empty(): add.call("give",0.35+generosity(n)*0.4+clampf(opinion(n,needy.id)*0.03,-0.6,0.3),"give food to %s, who is starving" % needy.name,int(needy.id))
-	if goal.kind=="confront" and sim.npcs[goal.who].village==n.village:
+	if goal.kind=="repay" and near(n,sim.npcs[goal.who]) and suits(n,"give",sim.npcs[goal.who],goal): add.call("give",0.8,"repay %s with food" % name_of(goal.who),int(goal.who))
+	elif not needy.is_empty(): add.call("give",0.35+generosity(n)*0.4+clampf(opinion(n,needy.id)*0.03,-0.6,0.3),"give food to %s, who is starving" % needy.name,int(needy.id))
+	if goal.kind=="confront" and near(n,sim.npcs[goal.who]):
 		add.call("confront",0.7+courage(n)*0.25-feel(n,goal.who,"fear")*0.04,"accuse %s of taking your food" % name_of(goal.who),int(goal.who))
 
 func refused_today(n: Dictionary,who: int) -> bool:
@@ -302,14 +325,19 @@ func refused_today(n: Dictionary,who: int) -> bool:
 		if fact.kind=="refusal" and fact.actor==who and fact.victim==n.id and sim.day-fact.day<1: return true
 	return false
 
-# The few options close enough to the best for the LLM to choose between, as {verb: reason}.
-func shortlist(n: Dictionary) -> Dictionary:
-	var result: Dictionary={}
-	var options:=candidates(n)
+# The few options close enough to the best for the LLM to choose between; only the best when starving.
+func comparable(n: Dictionary,options: Array) -> Array:
+	var result: Array=[]
 	for option in options:
 		if result.size()>=3 or option.score<options[0].score-COMPARABLE: break
-		if not result.has(option.verb): result[option.verb]=option.why
+		if result.all(func(other): return other.verb!=option.verb): result.append(option)
 		if n.reserve<STARVING: break
+	return result
+
+# The same options as {verb: reason}.
+func shortlist(n: Dictionary) -> Dictionary:
+	var result: Dictionary={}
+	for option in comparable(n,candidates(n)): result[option.verb]=option.why
 	return result
 
 # --- Acting on another person. Every transfer moves existing items; none are created.
@@ -349,7 +377,7 @@ func act(n: Dictionary,verb: String,other: Dictionary) -> void:
 				sim.record("%s refused to feed %s." % [other.name,n.name])
 			sim.note("%s asked %s for food" % [n.name,other.name])
 		"give":
-			if not transfer(n,other,"food",1): return
+			if n.food<2 or not transfer(n,other,"food",1): return
 			var owed: bool=feel(n,other.id,"gratitude")>=5.0
 			adjust(n,other.id,"gratitude",-20.0)
 			witness("repayment" if owed else "gift",n.id,other.id)
@@ -373,15 +401,21 @@ func confront(n: Dictionary,other: Dictionary) -> void:
 	sim.record("%s accused %s of theft." % [n.name,other.name])
 	sim.note("%s accused %s" % [n.name,other.name])
 	tell(n,sim.npc_speak(n,"%s, you took my food!" % other.name,"talk",0,true,true),fact)
-	var guilty: bool=belief(other,fact.deed).get("actor",UNKNOWN)==other.id
+	# The accused may have forgotten, so guilt comes from the record. Saves without one rely on memory.
+	var record: Dictionary=sim.thefts.get(str(fact.deed),{})
+	var guilty: bool=record.thief==other.id if not record.is_empty() else belief(other,fact.deed).get("actor",UNKNOWN)==other.id
 	adjust(other,n.id,"fear",4.0*(1.0-courage(other)))
 	if not guilty:
 		adjust(other,n.id,"grudge",5.0)
 		sim.npc_speak(other,"I took nothing from you!","talk",1,true,true)
 		# A denial leaves doubt, but the accuser keeps the grudge.
 		fact.certainty=minf(fact.certainty,0.4)
-		sim.note("%s was innocent" % other.name)
+		sim.note("%s was innocent" % other.name if not record.is_empty() else "%s denied it" % other.name)
+	elif record.get("returned",false):
+		sim.npc_speak(other,"I already paid you back.","talk",1,true,true)
+		sim.note("%s had already paid" % other.name)
 	elif other.food>=2 and transfer(other,n,"food",1):
+		if not record.is_empty(): record.returned=true
 		witness("return",other.id,n.id)
 		sim.npc_speak(other,"Forgive me. I was starving. Here.","talk",1,true,true)
 		sim.record("%s gave back what they took from %s." % [other.name,n.name])
@@ -402,10 +436,15 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 	var facts: Array=[]
 	for fact in ranked.slice(0,3): facts.append(recalled(n,fact))
 	var goal:=current_goal(n)
+	var options: Dictionary={}
+	var targets: Dictionary={} # Who each option concerns, so a late answer cannot apply to someone else.
+	for option in comparable(n,candidates(n)):
+		options[option.verb]=option.why
+		targets[option.verb]=option.who
 	# Qwen3 answers unrelated questions with its goal, so in conversation a long-term one is mentioned
 	# only if asked about. Hunger, debts and grievances always are.
 	var private: bool=not mentioned.is_empty() and GOALS.has(goal.kind) and RegEx.create_from_string("(?i)\\b(goals?|plans?|planning|hopes?|hoping|dreams?|wish|want|going|doing|today|tomorrow)\\b").search(mentioned)==null
-	return {"goal":"" if private else goal_text(n,goal),"facts":facts,"people":attitudes(n),"options":shortlist(n)}
+	return {"goal":"" if private else goal_text(n,goal),"facts":facts,"people":attitudes(n),"options":options,"targets":targets}
 
 func attitudes(n: Dictionary) -> Array:
 	var lines: Array=[]
@@ -430,6 +469,25 @@ static func migrate(n: Dictionary) -> void:
 
 static func number(value) -> bool:
 	return value is int or (value is float and is_finite(value))
+
+# Returns the checked record, or null if it is damaged. Saves from before it existed are rebuilt from
+# what thieves remember of their own deeds.
+static func restore_thefts(data,rows: Array,deeds: int):
+	var result: Dictionary={}
+	if data==null:
+		for n in rows:
+			for fact in n.facts:
+				if fact.kind=="theft" and fact.actor==n.id: result[str(fact.deed)]={"thief":fact.actor,"victim":fact.victim,"day":fact.day,"returned":false}
+		return result
+	if not data is Dictionary: return null
+	for key in data:
+		var row=data[key]
+		if not str(key).is_valid_int() or int(key)<1 or int(key)>deeds or not row is Dictionary or not row.get("returned") is bool: return null
+		for field in ["thief","victim","day"]:
+			if not number(row.get(field)): return null
+		if int(row.thief)<0 or int(row.thief)>=rows.size() or int(row.victim)<0 or int(row.victim)>=rows.size(): return null
+		result[str(key)]={"thief":int(row.thief),"victim":int(row.victim),"day":int(row.day),"returned":row.returned}
+	return result
 
 static func valid(n: Dictionary,count: int,deeds: int) -> bool:
 	for key in n.bonds:

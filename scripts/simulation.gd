@@ -21,6 +21,9 @@ var llm_actions := 0
 var blight_village := -1
 var society=Society.new(self)
 var deeds := 0 # Numbers each remembered event.
+# What really happened in recent thefts, by deed number, since beliefs can be wrong or forgotten.
+# Only confront() reads it; it never reaches a prompt or another villager.
+var thefts: Dictionary = {}
 # Errands to another person, by NPC id. Not saved; the villager simply decides again.
 var intents: Dictionary = {}
 # Every ration and coin that enters or leaves the world, so tests can check that none appear from nowhere.
@@ -160,8 +163,10 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 	if gap>12 and n.timer>0.0 and gap>=n.timer-1.0:
 		n.target=n.pos
 		n.village=Realm.nearest_village(n.pos)
+		intents.erase(int(n.id))
 		gap=0.0
 	n.timer=gap if gap>12 and not danger else 0.0
+	if danger: intents.erase(int(n.id))
 	if gap>12 and not danger:
 		if n.reserve<45 and n.food>0:
 			# Eating on the road is allowed; the traveler retains their destination.
@@ -174,13 +179,14 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 	if not danger and errand(n): return
 	decide(n,danger)
 
-# Finishes, or keeps pursuing, something this villager set out to do to another person.
+# Finishes, or keeps pursuing, something this villager set out to do to another person, provided it
+# still makes sense: needs, possessions and the other person may have changed on the way.
 func errand(n: Dictionary) -> bool:
 	var intent: Dictionary=intents.get(int(n.id),{})
 	intents.erase(int(n.id))
 	if intent.is_empty(): return false
 	var other: Dictionary=npcs[intent.who]
-	if not other.alive or other.village!=n.village or intent.tries>2: return false
+	if intent.tries>2 or not society.can(n,intent.verb,other): return false
 	approach(n,intent.verb,intent.who,intent.tries+1)
 	return true
 
@@ -222,6 +228,7 @@ func metabolize(n: Dictionary) -> void:
 		if n.vitality<=0:
 			n.alive=false
 			llm_proposals.erase(int(n.id))
+			intents.erase(int(n.id))
 			n.action="deceased"
 			n.target=n.pos
 			remember(n,"Succumbed to starvation.")
@@ -241,25 +248,28 @@ func donate(n: Dictionary) -> bool:
 
 func decide(n: Dictionary,danger: bool) -> void:
 	if not n.alive: return
-	var options: Array=society.candidates(n,danger)
+	intents.erase(int(n.id))
+	var options: Array=society.comparable(n,society.candidates(n,danger))
 	var choice: Dictionary=options[0]
 	var proposal: Dictionary=llm_proposals.get(int(n.id),{})
 	llm_proposals.erase(int(n.id))
 	# A starving villager ignores the LLM: chatting while penniless and hungry could kill them.
 	if not proposal.is_empty() and int(proposal.expires)>=turn and n.reserve>=Society.STARVING:
 		for option in options:
-			if option.verb!=proposal.action: continue
+			if option.verb!=proposal.action or option.who!=proposal.who: continue
 			choice=option
 			llm_actions+=1
 			break
 	if Society.VERBS.has(choice.verb): approach(n,choice.verb,choice.who)
 	else: apply(n,choice.verb,danger)
 
-func propose_llm(id: int, action: String) -> bool:
+# Accepts the LLM's choice only while it is still comparable to the best option, and checks again in
+# decide(). `who` is the person the model was asked about; ANYONE takes whoever the option names now.
+func propose_llm(id: int, action: String, who: int=Society.ANYONE) -> bool:
 	if id<0 or id>=npcs.size() or not npcs[id].alive: return false
-	for option in society.candidates(npcs[id]):
-		if option.verb==action:
-			llm_proposals[id]={"action":action,"expires":turn+npcs.size()*2}
+	for option in society.comparable(npcs[id],society.candidates(npcs[id])):
+		if option.verb==action and (who==Society.ANYONE or option.who==who):
+			llm_proposals[id]={"action":action,"who":option.who,"expires":turn+npcs.size()*2}
 			return true
 	return false
 
@@ -375,7 +385,7 @@ func serialize() -> Dictionary:
 		# Errands are not saved, and older versions do not know these actions.
 		if Society.VERBS.has(row.action): row.action="socialize"
 		rows.append(row)
-	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village,"deeds":deeds}
+	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village,"deeds":deeds,"thefts":thefts}
 
 static func is_number(value) -> bool:
 	return value is int or (value is float and is_finite(value))
@@ -423,7 +433,10 @@ func restore(data: Dictionary) -> bool:
 	if not entries is Array: return false
 	for key in ["day","hour","turn","total_actions","blight_village","deeds"]:
 		if data.has(key) and not is_number(data[key]): return false
+	var new_thefts=Society.restore_thefts(data.get("thefts"),rows,int(data.get("deeds",0)))
+	if new_thefts==null: return false
 	npcs=rows
+	thefts=new_thefts
 	markets=new_markets
 	detours.clear()
 	intents.clear()
