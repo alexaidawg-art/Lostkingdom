@@ -9,6 +9,7 @@ const ANYONE:=-3
 const VERBS := ["ask","steal","give","confront"] # Actions done to a particular person.
 const FEELINGS := ["trust","gratitude","fear","grudge"] # Friendship is npc.relations (npc.affinity for the Traveler).
 const KINDS := ["theft","gift","repayment","refusal","return"]
+const TIES := ["theft","gift","repayment","refusal","return","trade","tool"] # What lasting memory counts.
 const GOALS := ["store","save","explore","befriend"]
 const REACH:=48.0
 const SIGHT:=150.0
@@ -85,6 +86,9 @@ func witness(kind: String,actor: int,victim: int) -> void:
 					copy.actor=int(other.id)
 					copy.certainty=0.35
 					break
+			if copy.actor==UNKNOWN and near(n,sim.traveler) and opinion(n,TRAVELER)<=-5.0:
+				copy.actor=TRAVELER
+				copy.certainty=0.35
 			learn(n,copy)
 		elif seen: learn(n,copy)
 
@@ -167,7 +171,7 @@ static func tally(n: Dictionary,fact: Dictionary,change: int) -> void:
 func history(n: Dictionary,who: int,kind: String) -> String:
 	var times:=tie(n,who,kind)
 	var often: String="" if times==1 else (" twice" if times==2 else " %d times" % times)
-	var did: String={"theft":"has taken food from you","gift":"has given you food","repayment":"has repaid you with food","return":"has given back what they took from you","refusal":"has refused you food"}[kind]
+	var did: String={"theft":"has taken food from you","gift":"has given you food","repayment":"has repaid you with food","return":"has given back what they took from you","refusal":"has refused you food","trade":"has traded with you","tool":"has given you a tool"}[kind]
 	return "%s %s%s." % [capital(name_of(who)),did,often]
 
 # Listeners take in a spoken belief. Each retelling is less certain, more so from someone mistrusted.
@@ -189,7 +193,7 @@ func gossip(n: Dictionary) -> Dictionary:
 	var top:=0.0
 	for fact in n.facts:
 		if fact.kind=="refusal" or sim.day-fact.day>GRIEVANCE_DAYS: continue
-		if fact.kind=="theft" and (fact.actor==n.id or (fact.actor>=0 and fact.victim!=n.id and opinion(n,fact.actor)>=5.0)): continue # Own guilt, or covering for a friend.
+		if fact.kind=="theft" and (fact.actor==n.id or (fact.actor!=UNKNOWN and fact.victim!=n.id and opinion(n,fact.actor)>=5.0)): continue # Own guilt, or covering for a friend.
 		var audience:=0
 		for other in sim.npcs:
 			if other.alive and other.id!=n.id and other.id!=fact.actor and not fact.told.has(int(other.id)) and sim.speech.hearable(n.pos,other.pos,"talk",sim.speech_terrain): audience+=1
@@ -239,7 +243,7 @@ func current_goal(n: Dictionary) -> Dictionary:
 	for fact in n.facts:
 		if fact.kind!="theft" or fact.victim!=n.id or fact.settled or sim.day-fact.day>GRIEVANCE_DAYS: continue
 		if fact.actor==UNKNOWN: return {"kind":"find_thief","who":UNKNOWN,"amount":fact.deed,"day":fact.day}
-		if fact.certainty>=0.5 and sim.npcs[fact.actor].alive: return {"kind":"confront","who":fact.actor,"amount":fact.deed,"day":fact.day}
+		if fact.certainty>=0.5 and sim.person(fact.actor).alive: return {"kind":"confront","who":fact.actor,"amount":fact.deed,"day":fact.day}
 	for key in n.bonds:
 		var who:=int(key)
 		if who>=0 and sim.npcs[who].alive and feel(n,who,"gratitude")>=5.0: return {"kind":"repay","who":who,"amount":0,"day":sim.day}
@@ -355,7 +359,7 @@ func people(n: Dictionary,goal: Dictionary,hungry: bool,add: Callable) -> void:
 		return
 	if goal.kind=="repay" and near(n,sim.npcs[goal.who]) and suits(n,"give",sim.npcs[goal.who],goal): add.call("give",0.8,"repay %s with food" % name_of(goal.who),int(goal.who))
 	elif not needy.is_empty(): add.call("give",0.35+generosity(n)*0.4+clampf(opinion(n,needy.id)*0.03,-0.6,0.3),"give food to %s, who is starving" % needy.name,int(needy.id))
-	if goal.kind=="confront" and near(n,sim.npcs[goal.who]):
+	if goal.kind=="confront" and near(n,sim.person(goal.who)):
 		add.call("confront",0.7+courage(n)*0.25-feel(n,goal.who,"fear")*0.04,"accuse %s of taking your food" % name_of(goal.who),int(goal.who))
 
 func refused_today(n: Dictionary,who: int) -> bool:
@@ -368,6 +372,8 @@ func comparable(n: Dictionary,options: Array) -> Array:
 	var result: Array=[]
 	for option in options:
 		if result.size()>=3 or option.score<options[0].score-COMPARABLE: break
+		# Qwen3 would rather chat than help. With someone starving nearby, chatting is not an option.
+		if option.verb=="socialize" and options.any(func(other): return other.verb=="give" and other.score>=options[0].score-COMPARABLE): continue
 		if result.all(func(other): return other.verb!=option.verb): result.append(option)
 		if n.reserve<STARVING: break
 	return result
@@ -379,6 +385,11 @@ func shortlist(n: Dictionary) -> Dictionary:
 	return result
 
 # --- Acting on another person. Every transfer moves existing items; none are created.
+# Both sides remember an honest trade.
+func traded(a: Dictionary,b: Dictionary) -> void:
+	for pair in [[a,b],[b,a]]:
+		if pair[0].id!=TRAVELER: tally(pair[0],{"actor":int(pair[1].id),"kind":"trade"},1)
+
 static func transfer(from: Dictionary,to: Dictionary,item: String,amount: int) -> bool:
 	if amount<=0 or not from.alive or not to.alive or int(from[item])<amount: return false
 	from[item]-=amount
@@ -401,6 +412,7 @@ func act(n: Dictionary,verb: String,other: Dictionary) -> void:
 				transfer(other,n,"food",1)
 				adjust(n,other.id,"trust",1.0)
 				adjust(other,n.id,"trust",1.0)
+				traded(n,other)
 				sim.npc_speak(other,"I will sell you a ration.","talk",1,true,true)
 				sim.remember(n,"Bought food from %s." % other.name)
 				sim.record("%s sold food to %s." % [other.name,n.name])
@@ -441,6 +453,13 @@ func confront(n: Dictionary,other: Dictionary) -> void:
 	tell(n,sim.npc_speak(n,"%s, you took my food!" % other.name,"talk",0,true,true),fact)
 	# The accused may have forgotten, so guilt comes from the record. Saves without one rely on memory.
 	var record: Dictionary=sim.thefts.get(str(fact.deed),{})
+	if other.id==TRAVELER:
+		# The player answers for themselves: by giving it back, or not.
+		sim.accuser=int(n.id)
+		if not record.is_empty() and record.thief!=TRAVELER:
+			fact.certainty=minf(fact.certainty,0.4)
+			sim.note("the Traveler was innocent")
+		return
 	var guilty: bool=record.thief==other.id if not record.is_empty() else belief(other,fact.deed).get("actor",UNKNOWN)==other.id
 	adjust(other,n.id,"fear",4.0*(1.0-courage(other)))
 	if not guilty:
@@ -462,6 +481,56 @@ func confront(n: Dictionary,other: Dictionary) -> void:
 		sim.npc_speak(other,"I was starving. I have nothing to give back.","talk",1,true,true)
 		sim.note("%s could not repay" % other.name)
 
+# --- The Traveler and one villager. The same transfers, witnesses and memories as between villagers.
+func price_for_traveler(n: Dictionary) -> int:
+	var regard:=opinion(n,TRAVELER)
+	return maxi(1,sim.food_price(int(n.village))+(1 if regard<=-3.0 else (-1 if regard>=8.0 else 0)))
+
+# Villagers keep two rations for themselves, and do not deal with people they despise.
+func sells_to_traveler(n: Dictionary) -> bool:
+	return n.alive and n.food>=3 and n.reserve>=40 and opinion(n,TRAVELER)>-8.0
+
+func traveler_buys(n: Dictionary) -> bool:
+	var price:=price_for_traveler(n)
+	if not sells_to_traveler(n) or not transfer(sim.traveler,n,"gold",price): return false
+	transfer(n,sim.traveler,"food",1)
+	adjust(n,TRAVELER,"trust",0.5)
+	traded(n,sim.traveler)
+	sim.remember(n,"Sold food to the Traveler.")
+	sim.record("%s sold food to the Traveler." % n.name)
+	return true
+
+func traveler_gives_tool(n: Dictionary) -> bool:
+	if not transfer(sim.traveler,n,"goods",1): return false
+	adjust(n,TRAVELER,"trust",2.0)
+	adjust(n,TRAVELER,"gratitude",4.0 if n.role=="farmer" else 2.0)
+	tally(n,{"actor":TRAVELER,"kind":"tool"},1)
+	sim.remember(n,"The traveler gave me a tool.")
+	sim.record("The traveler gave a tool to %s." % n.name)
+	return true
+
+func traveler_steals(n: Dictionary) -> bool:
+	if not transfer(n,sim.traveler,"food",1): return false
+	witness("theft",TRAVELER,int(n.id))
+	sim.record("Food went missing from %s in %s." % [n.name,Realm.VILLAGES[n.village].name])
+	sim.note("the Traveler stole food from %s" % n.name)
+	return true
+
+# Numbers of the thefts from this villager that the Traveler has not made good.
+func owed_by_traveler(n: Dictionary) -> Array:
+	return sim.thefts.keys().filter(func(key): return sim.thefts[key].thief==TRAVELER and sim.thefts[key].victim==n.id and not sim.thefts[key].returned)
+
+func traveler_returns(n: Dictionary) -> bool:
+	var owed:=owed_by_traveler(n)
+	if owed.is_empty() or not transfer(sim.traveler,n,"food",1): return false
+	sim.thefts[owed[0]].returned=true
+	var fact:=belief(n,int(owed[0]))
+	if not fact.is_empty(): fact.settled=true
+	witness("return",TRAVELER,int(n.id))
+	sim.record("The traveler gave back what they took from %s." % n.name)
+	sim.note("the Traveler returned the food")
+	return true
+
 # --- What the LLM may know about this villager's inner life.
 func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 	var ranked: Array=n.facts.duplicate()
@@ -476,7 +545,7 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 	# Someone mentioned by name brings back what they did, even if the details are long forgotten.
 	for key in n.ties:
 		if not mentioned.containsn(name_of(int(key)).trim_prefix("the ")): continue
-		for kind in ["theft","gift"]:
+		for kind in ["theft","gift","tool","trade"]:
 			if tie(n,int(key),kind)>0 and not ranked.any(func(fact): return fact.actor==int(key) and fact.kind==kind and fact.victim==n.id):
 				facts.append(history(n,int(key),kind))
 	for fact in ranked:
@@ -490,7 +559,7 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 		else: facts.append(recalled(n,fact))
 	# With room to spare, the oldest kindnesses and wrongs still count.
 	for key in n.ties:
-		for kind in ["theft","gift"]:
+		for kind in ["theft","gift","tool"]:
 			if facts.size()<3 and tie(n,int(key),kind)>0 and not n.facts.any(func(fact): return fact.actor==int(key) and fact.kind==kind and fact.victim==n.id) and not facts.has(history(n,int(key),kind)): facts.append(history(n,int(key),kind))
 	facts=facts.slice(0,3)
 	var goal:=current_goal(n)
@@ -502,7 +571,7 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 	# Qwen3 answers unrelated questions with its goal, so in conversation a long-term one is mentioned
 	# only if asked about. Hunger, debts and grievances always are.
 	var private: bool=not mentioned.is_empty() and GOALS.has(goal.kind) and RegEx.create_from_string("(?i)\\b(goals?|plans?|planning|hopes?|hoping|dreams?|wish|want|going|doing|today|tomorrow)\\b").search(mentioned)==null
-	return {"goal":"" if private else goal_text(n,goal),"facts":facts,"people":attitudes(n),"options":options,"targets":targets}
+	return {"goal":"" if private else goal_text(n,goal),"facts":facts,"people":attitudes(n),"options":options,"targets":targets,"sells_at":price_for_traveler(n) if sells_to_traveler(n) else 0}
 
 func attitudes(n: Dictionary) -> Array:
 	var lines: Array=[]
@@ -524,6 +593,7 @@ func attitudes(n: Dictionary) -> Array:
 static func migrate(n: Dictionary,deeds: int) -> void:
 	# Earlier versions did not keep these, so anything up to now may already have been counted.
 	if not n.has("past_deed"): n.past_deed=deeds
+	if not n.has("met_day"): n.met_day=0
 	for key in [["bonds",{}],["facts",[]],["goal",{}],["past",[]]]:
 		if not n.has(key[0]): n[key[0]]=key[1]
 	if n.has("ties"): return
@@ -564,7 +634,7 @@ static func restore_thefts(data,rows: Array,deeds: int):
 		if not str(key).is_valid_int() or int(key)<1 or int(key)>deeds or not row is Dictionary or not row.get("returned") is bool: return null
 		for field in ["thief","victim","day"]:
 			if not number(row.get(field)): return null
-		if int(row.thief)<0 or int(row.thief)>=rows.size() or int(row.victim)<0 or int(row.victim)>=rows.size(): return null
+		if int(row.thief)<TRAVELER or int(row.thief)>=rows.size() or int(row.victim)<0 or int(row.victim)>=rows.size(): return null
 		result[str(key)]={"thief":int(row.thief),"victim":int(row.victim),"day":int(row.day),"returned":row.returned}
 	return result
 
@@ -576,7 +646,7 @@ static func valid(n: Dictionary,count: int,deeds: int) -> bool:
 	for key in n.ties:
 		if not str(key).is_valid_int() or int(key)<TRAVELER or int(key)>=count or not n.ties[key] is Dictionary: return false
 		for kind in n.ties[key]:
-			if not KINDS.has(kind) or not number(n.ties[key][kind]) or n.ties[key][kind]<0: return false
+			if not TIES.has(kind) or not number(n.ties[key][kind]) or n.ties[key][kind]<0: return false
 			n.ties[key][kind]=int(n.ties[key][kind])
 	if n.facts.size()>MAX_FACTS or n.past.size()>MAX_PAST: return false
 	for fact in n.facts+n.past:

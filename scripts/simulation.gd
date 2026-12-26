@@ -8,6 +8,9 @@ var speech_terrain
 var mind = Mind.new()
 var npcs: Array[Dictionary] = []
 var markets: Array[Dictionary] = []
+# The player follows the same rules: same pockets, same exchanges, same witnesses. The game moves them.
+var traveler := {"id":-1,"name":"Traveler","role":"traveler","alive":true,"pos":Realm.SPAWN,"village":0,"action":"travel","reserve":100.0,"food":4,"gold":12,"goods":0}
+var accuser := -1 # The last villager to accuse the Traveler, until the game has shown it.
 var journal: Array[String] = []
 var rng := RandomNumberGenerator.new()
 var day := 1
@@ -51,7 +54,7 @@ func _init() -> void:
 		for j in 3:
 			var p: Vector2=Realm.VILLAGES[i].pos+Vector2.from_angle(j*TAU/3)*45
 			var id := i*3+j
-			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"past":[],"past_deed":0,"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
+			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"past":[],"past_deed":0,"met_day":0,"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
 	record("The six settlements wake beneath Aurel Crown.")
 
 func record(line: String) -> void:
@@ -64,10 +67,52 @@ func note(line: String) -> void:
 	if chronicle.size()>400: chronicle.pop_front()
 
 func total(item: String) -> int:
-	var sum:=0
+	var sum:=int(traveler[item])
 	for n in npcs: sum+=int(n[item])
 	for m in markets: sum+=int(m[item])
 	return sum
+
+func person(id: int) -> Dictionary:
+	return traveler if id==Society.TRAVELER else npcs[id]
+
+func place_traveler(at: Vector2) -> void:
+	traveler.pos=at
+	traveler.village=Realm.nearest_village(at)
+
+# Coins from outside the villages, such as a bandit's purse, or lost to them.
+func loot(amount: int) -> void:
+	amount=maxi(amount,-int(traveler.gold))
+	traveler.gold+=amount
+	ledger.gold_made+=amount
+
+# The Traveler at the market. Everything bought or sold changes hands with its real stock and coins.
+func market_deal(kind: String) -> bool:
+	var market: Dictionary=markets[int(traveler.village)]
+	var price:=deal_price(kind)
+	match kind:
+		"buy food","buy tool":
+			var item: String="food" if kind=="buy food" else "goods"
+			if market[item]<=0 or traveler.gold<price: return false
+			market[item]-=1
+			traveler[item]+=1
+			traveler.gold-=price
+			market.gold+=price
+		"sell food","sell tool":
+			var item: String="food" if kind=="sell food" else "goods"
+			if traveler[item]<=0 or market.gold<price or market[item]>=(40 if item=="food" else GOODS_WANTED): return false
+			market[item]+=1
+			traveler[item]-=1
+			traveler.gold+=price
+			market.gold-=price
+		_:
+			# Healing: a service, so only coins move.
+			if traveler.gold<price: return false
+			traveler.gold-=price
+			market.gold+=price
+	return true
+
+func deal_price(kind: String) -> int:
+	return {"buy food":food_price(int(traveler.village)),"buy tool":TOOL_PRICE,"sell food":1,"sell tool":1,"draught":4,"inn":3}[kind]
 
 func remember(n: Dictionary, event: String) -> void:
 	# A repeat refreshes the existing memory instead of crowding out others.
@@ -189,7 +234,7 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 		gap=0.0
 	n.timer=gap if gap>12 and not danger else 0.0
 	if danger: intents.erase(int(n.id))
-	elif intents.has(int(n.id)) and not society.can(n,intents[int(n.id)].verb,npcs[intents[int(n.id)].who]):
+	elif intents.has(int(n.id)) and not society.can(n,intents[int(n.id)].verb,person(intents[int(n.id)].who)):
 		# On the way to someone, but it no longer makes sense: stop here and decide again.
 		intents.erase(int(n.id))
 		n.target=n.pos
@@ -213,21 +258,21 @@ func errand(n: Dictionary) -> bool:
 	var intent: Dictionary=intents.get(int(n.id),{})
 	intents.erase(int(n.id))
 	if intent.is_empty(): return false
-	var other: Dictionary=npcs[intent.who]
+	var other:=person(intent.who)
 	if intent.tries>2 or not society.can(n,intent.verb,other): return false
 	approach(n,intent.verb,intent.who,intent.tries+1)
 	return true
 
 # Someone looking for a neighbor walks to where they are now, not where they were.
 func pursue(n: Dictionary) -> void:
-	var other: Dictionary=npcs[intents[int(n.id)].who]
+	var other:=person(intents[int(n.id)].who)
 	if other.alive and other.village==n.village and n.target.distance_to(other.pos)>Society.REACH: n.target=beside(n,other)
 
 func beside(n: Dictionary,other: Dictionary) -> Vector2:
 	return other.pos+(n.pos-other.pos).normalized()*18
 
 func approach(n: Dictionary,verb: String,who: int,tries: int=0) -> void:
-	var other: Dictionary=npcs[who]
+	var other:=person(who)
 	if n.pos.distance_to(other.pos)<=Society.REACH:
 		n.target=n.pos
 		society.act(n,verb,other)
@@ -273,9 +318,7 @@ func metabolize(n: Dictionary) -> void:
 		n.vitality=minf(100,float(n.vitality)+2.0)
 
 func donate(n: Dictionary) -> bool:
-	if not n.alive: return false
-	n.food+=1
-	ledger.food_made+=1
+	if not Society.transfer(traveler,n,"food",1): return false
 	n.affinity=mini(30,n.affinity+3)
 	society.witness("gift",Society.TRAVELER,int(n.id))
 	remember(n,"The traveler gave me a ration.")
@@ -418,9 +461,15 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 		record(n.name+" chose "+a+" in "+Realm.VILLAGES[village].name+".")
 	return true
 
+# Talking builds a little goodwill once a day. Words alone do not mend a grudge.
+func acquaint(n: Dictionary) -> void:
+	if n.met_day==day or Society.feel(n,Society.TRAVELER,"grudge")>=4.0: return
+	n.met_day=day
+	n.affinity=mini(30,n.affinity+1)
+
 func player_visit(n: Dictionary, message: String="") -> String:
 	if not n.alive: return "Their story has ended."
-	n.affinity=mini(30,n.affinity+1)
+	acquaint(n)
 	remember(n,"Met the traveler"+(": "+message.left(120) if not message.is_empty() else "."))
 	record(n.name+" spoke with the traveler.")
 	return mind.speak(context(n),n.action)

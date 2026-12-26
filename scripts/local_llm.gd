@@ -22,6 +22,8 @@ var pending_allowed: Array = []
 const LOOSE:=["a","an","the","my","your","his","her","their","our","and","or","but","to","of","with","for","from","in","on","at","by","both","so","because","that","if","as","is","am","are","have","will"]
 var replaced:=false # The last reply made a promise and was swapped for a stock line.
 var pending_words := ""
+var pending_price := 0 # What this villager would really charge the Traveler for a ration, or 0.
+var price_now := Callable() # The same, checked again when a slow answer arrives.
 var native_engine: Object
 var worker: Thread
 var native_parameters := 0
@@ -81,6 +83,7 @@ func ask(n: Dictionary, allowed: Array, world: String, player_message: String=""
 	_started=Time.get_ticks_msec()
 	pending_id=int(n.id)
 	pending_words=player_message.left(120)
+	pending_price=int(perception.get("sells_at",0)) if perception.get("speaker","")=="Traveler" else 0
 	var situation:=situation_for(n,world,player_message,perception,pending_allowed)
 	if native_supported and not force_loopback:
 		if native_engine==null: native_engine=ClassDB.instantiate("KingdomLlama")
@@ -110,12 +113,12 @@ static func situation_for(n: Dictionary,world: String,player_message: String,per
 	var memories: Array=[]
 	for item in Simulation.salient(n.memory,3):
 		# Gifts are among the sourced facts, in better words.
-		if not perception.get("facts",[]).is_empty() and item.begins_with("The traveler gave"): continue
+		if not perception.get("facts",[]).is_empty() and item=="The traveler gave me a ration.": continue
 		memories.append(item.left(64))
 	var personality: String="sociable" if n.social else ("curious and independent" if n.explore else "practical and hardworking")
 	var heading: String=Realm.VILLAGES[Realm.nearest_village(n.target)].name if n.action=="travel" else ""
 	var home: Dictionary=Realm.VILLAGES[int(n.home)]
-	return {"name":n.name,"role":n.role,"personality":personality,"home":home.name,"home_trade":home.trade,"location":world,"activity":n.action,"heading":heading,"hunger":100-int(n.reserve),"fatigue":int(n.fatigue*100),"health":int(n.vitality),"food":int(n.food),"gold":int(n.gold),"bond":int(n.affinity),"nearby":perception.get("nearby",[]),"memory":memories,"heard_from":perception.get("speaker","Traveler" if not player_message.is_empty() else ""),"heard_words":player_message.left(120),"allowed_actions":allowed,"goal":perception.get("goal",""),"facts":perception.get("facts",[]),"people":perception.get("people",[]),"options":perception.get("options",{})}
+	return {"name":n.name,"role":n.role,"personality":personality,"home":home.name,"home_trade":home.trade,"location":world,"activity":n.action,"heading":heading,"hunger":100-int(n.reserve),"fatigue":int(n.fatigue*100),"health":int(n.vitality),"food":int(n.food),"gold":int(n.gold),"bond":int(n.affinity),"nearby":perception.get("nearby",[]),"memory":memories,"heard_from":perception.get("speaker","Traveler" if not player_message.is_empty() else ""),"heard_words":player_message.left(120),"allowed_actions":allowed,"goal":perception.get("goal",""),"facts":perception.get("facts",[]),"people":perception.get("people",[]),"options":perception.get("options",{}),"sells_at":perception.get("sells_at",0)}
 
 # Plain sentences rather than raw numbers, which small models recite ("a hunger of 20").
 static func describe(s: Dictionary) -> String:
@@ -153,7 +156,9 @@ static func describe(s: Dictionary) -> String:
 	elif orders_model(words): lines.append("%s says something strange to you that makes no sense.\nAnswer as %s." % [s.get("heard_from","Someone"),s.get("name","yourself")])
 	else:
 		var wanted:=requested(words)
-		if wanted!="": lines.append("You will not give or lend %s any %s. You need it yourself." % [s.get("heard_from","them"),wanted])
+		var price:=int(s.get("sells_at",0))
+		if wanted=="food" and price>0 and s.get("heard_from","")=="Traveler": lines.append("You can sell the Traveler a ration for %s, but not give it away." % amount(price,"gold coin","gold coins",""))
+		elif wanted!="": lines.append("You will not give or lend %s any %s. You need it yourself." % [s.get("heard_from","them"),wanted])
 		lines.append("%s says to you: \"%s\"\nAnswer as %s." % [s.get("heard_from","Someone"),words.replace("\"","'"),s.get("name","yourself")])
 	return "\n".join(lines)
 
@@ -172,8 +177,14 @@ static func requested(words: String) -> String:
 
 # Whether a reply offers the listener something villagers cannot do for them. Exchanges between
 # villagers follow the simulation's rules, never a sentence. Common wordings only.
-static func promises(reply: String) -> bool:
+static func promises(reply: String,price: int=0) -> bool:
 	var text:=reply.replace("\u2019","'")
+	# Selling a ration at the real price is an honest offer when the simulation agrees; the player buys it
+	# with a button. Only that phrase is set aside: whatever else the reply promises still counts.
+	if price>0:
+		var numbers:=["zero","one","two","three","four","five","six","seven","eight","nine","ten"]
+		var right: String="%d|%s" % [price,numbers[price]] if price<numbers.size() else str(price)
+		text=RegEx.create_from_string("(?i)\\b(?:sell|trade)(?:\\s+(?:you|a|an|one|two|some|my|of|the|this|spare|extra|fresh|rations?|\\d+))*\\s+(?:food|rations?|bread)\\b(?!\\s+for\\s+(?!(?:%s)\\b)(?:\\d+|%s)\\b)(?:\\s+for\\s+(?:%s)\\b(?:\\s+gold)?(?:\\s+coins?)?)?" % [right,"|".join(numbers),right]).sub(text,"",true)
 	return RegEx.create_from_string("(?i)\\b(?:i|we)(?:\\s+(?:can|will|could|shall|would|am going to|are going to)|'ll|'d)\\s+(?!not\\b|never\\b)(?:\\w+\\s+){0,2}?(?:lend|loan|give|sell|share|spare|pay|bring|buy|trade|follow|join|guide|take|protect|help|come|go|travel|walk|meet)\\b[^.?!]*\\byou\\b|\\b(?:here (?:is|are)|take (?:this|these|my|some))\\b[^.?!]*\\b(?:gold|coins?|money|food|rations?|bread)\\b").search(text)!=null
 
 # A reply that ran into the twelve-word limit can stop at "with the." Drop the loose end.
@@ -185,8 +196,9 @@ static func tidy(reply: String) -> String:
 	if kept==words.size(): return reply
 	return " ".join(words.slice(0,kept)).rstrip(",;:")+"."
 
-static func honest_reply(heard: String) -> String:
+static func honest_reply(heard: String,price: int=0) -> String:
 	var wanted:=requested(heard)
+	if price>0 and wanted=="food": return "I can sell you a ration for %d gold, but not give it away." % price
 	return "I cannot promise you that." if wanted=="" else "I have no %s to spare for you." % wanted
 
 static func level(value: int,names: Array) -> String:
@@ -299,8 +311,9 @@ func deliver(data: Dictionary) -> void:
 		return
 	data.dialogue=tidy(data.dialogue)
 	# The choice of action still stands; only the empty promise is replaced.
-	replaced=promises(data.dialogue)
-	if replaced: data.dialogue=honest_reply(pending_words)
+	if pending_price>0 and price_now.is_valid(): pending_price=price_now.call(pending_id)
+	replaced=promises(data.dialogue,pending_price)
+	if replaced: data.dialogue=honest_reply(pending_words,pending_price)
 	last_ms=Time.get_ticks_msec()-_started
 	generated+=1
 	failure_streak=0

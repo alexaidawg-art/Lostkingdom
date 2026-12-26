@@ -51,6 +51,13 @@ func run() -> void:
 		if LocalLLM.promises(reply): wrong.append(reply)
 	check(wrong.is_empty(),"requests and empty promises are recognized "+str(wrong))
 	check(LocalLLM.tidy("I have enough food and gold to make a trade with the.")=="I have enough food and gold to make a trade." and LocalLLM.tidy("I have grown food and carried enough for both me and my.")=="I have grown food and carried enough for both me." and LocalLLM.tidy("I know who I am.")=="I know who I am.","sentences cut off at the word limit are tidied")
+	wrong=[]
+	for reply in ["I can sell you bread. I will protect you.","I can sell you bread and protect you.","I will sell you food and give you gold.","I can sell you a ration for 5 gold coins.","I can sell you my sword and some bread.","I will come with you, and sell you bread."]:
+		if not LocalLLM.promises(reply,2): wrong.append(reply)
+	for reply in ["I can sell you bread.","I'll sell you some fresh bread for two gold.","We can trade you a ration.","I can sell you a ration of food for 2 gold. I am tired.",LocalLLM.honest_reply("Give me food",2)]:
+		if LocalLLM.promises(reply,2): wrong.append(reply)
+	check(wrong.is_empty(),"an honest food offer does not excuse other promises "+str(wrong))
+	check("can sell the Traveler a ration for 2 gold coins" in LocalLLM.describe({"heard_from":"Traveler","heard_words":"Sell me some food","sells_at":2}) and not LocalLLM.promises("I can sell you a ration for 2 gold coins.",2) and LocalLLM.promises("I can sell you a ration for 2 gold coins.") and LocalLLM.promises("I will give you a ration.",2),"a villager may offer to sell only what the Traveler can really buy")
 	check("not give or lend Traveler any gold" in LocalLLM.describe({"heard_from":"Traveler","heard_words":"Can you lend me ten gold?"}),"a request comes with the villager's answer")
 	check(obeyed.is_empty(),"orders to the model are not passed on; ordinary talk is "+str(obeyed))
 	check(LocalLLM.question_echo("Are you hungry?", "are you hungry.") and not LocalLLM.question_echo("Hello", "Hello.") and not LocalLLM.question_echo("Are you hungry?", "Yes, I need bread."),"reject echoed questions, not normal greetings or answers")
@@ -119,6 +126,33 @@ func run() -> void:
 	food=game.provisions
 	game.give_food()
 	check(game.provisions==food-1 and game.sim.npcs[0].memory.size()>0,"dialogue supports food aid")
+	var victim: Dictionary=game.sim.npcs[game.selected_npc]
+	victim.food=4
+	food=game.provisions
+	game.update_deals()
+	game.deal("steal")
+	check(victim.food==4 and game.provisions==food,"one tap does not steal")
+	game.deal("steal")
+	check(victim.food==3 and game.provisions==food+1 and game.deal_buttons.back.visible,"a second tap does, and offers to give it back")
+	game.deal("back")
+	check(victim.food==4 and game.provisions==food and not game.deal_buttons.back.visible,"giving it back settles it")
+	# The offer is checked again when a slow answer arrives.
+	var said: Array=[]
+	var listen:=func(_id,_action,words): said.append(words)
+	game.llm.answered.disconnect(game.llm_answer)
+	game.llm.answered.connect(listen)
+	for stock in [4,1]:
+		victim.food=stock
+		game.llm.pending_id=int(victim.id)
+		game.llm.pending_allowed=["work"]
+		game.llm.pending_words="Sell me some bread"
+		game.llm.pending_price=game.sim.society.price_for_traveler(victim)
+		game.llm.deliver({"action":"work","dialogue":"I can sell you bread."})
+	check(said==["I can sell you bread.","I have no food to spare for you."],"an offer that is no longer true is not spoken "+str(said))
+	game.llm.answered.disconnect(listen)
+	game.llm.answered.connect(game.llm_answer)
+	game.update_hud()
+	check(not game.info_panel.get_rect().intersects(game.notice.get_parent().get_rect()),"messages stay visible beside an open panel")
 	game.close_modal()
 	var boss: Dictionary=game.enemies[-1]
 	game.player=boss.pos
