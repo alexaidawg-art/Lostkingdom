@@ -1,5 +1,6 @@
 extends Node2D
 const Realm = preload("res://scripts/realm.gd")
+const MeshPen = preload("res://scripts/mesh_pen.gd")
 var grass: Array[Vector2] = []
 var trees: Array[Vector2] = []
 var rocks: Array[Vector2] = []
@@ -29,7 +30,7 @@ func _ready() -> void:
 			obstacles.append(Rect2(p-Vector2(31,23),Vector2(62,47)))
 	for p in [Realm.CAPITAL,Realm.ENEMY_CASTLE]:
 		obstacles.append(Rect2(p-Vector2(75,65),Vector2(150,102)))
-	queue_redraw()
+	build_scenery()
 
 func passable(p: Vector2) -> bool:
 	if not Rect2(Vector2(24,24),Realm.SIZE-Vector2(48,48)).has_point(p): return false
@@ -113,6 +114,22 @@ static func crosses(a: Vector2, b: Vector2, rect: Rect2) -> bool:
 		leave=minf(leave,maxf(t1,t2))
 	return enter<leave
 
+# The land never changes, so it is drawn once into meshes. Redrawing every tree and blade of grass took
+# about 4,600 draw calls a frame. Order matters: ground, grass, roads, scenery, signs.
+func build_scenery() -> void:
+	queue_redraw()
+	add_grass(add_layer())
+	var roads:=add_layer()
+	roads.draw.connect(draw_roads.bind(roads))
+	add_objects(add_layer())
+	var signs:=add_layer()
+	signs.draw.connect(draw_signs.bind(signs))
+
+func add_layer() -> Node2D:
+	var layer:=Node2D.new()
+	add_child(layer)
+	return layer
+
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO,Realm.SIZE),Color("#354e3e"))
 	draw_circle(Vector2(590,1130),410,Color("#293d37"))
@@ -124,100 +141,120 @@ func _draw() -> void:
 	draw_polyline(PackedVector2Array([Vector2(30,300),Vector2(200,350),Vector2(370,280),Vector2(610,320),Vector2(830,160),Vector2(920,0)]),Color("#3d7880"),48,true)
 	draw_circle(Vector2(1020,1250),95,Color("#304b50"))
 	draw_circle(Vector2(1020,1250),77,Color("#477078"))
+
+func add_grass(layer: Node2D) -> void:
+	var pen:=MeshPen.new()
 	for i in grass.size():
 		var p := grass[i]
+		pen.at(p)
 		var c := Color("#48634a") if i % 3 == 0 else Color("#2c4537")
-		draw_line(p,p+Vector2(-3,-6),c,2)
-		draw_line(p,p+Vector2(4,-3),c,2)
-		if i % 19 == 0: draw_rect(Rect2(p+Vector2(2,-6),Vector2(3,3)),Color("#d3ba76"))
+		pen.draw_line(p,p+Vector2(-3,-6),c,2)
+		pen.draw_line(p,p+Vector2(4,-3),c,2)
+		if i % 19 == 0: pen.draw_rect(Rect2(p+Vector2(2,-6),Vector2(3,3)),Color("#d3ba76"))
+	pen.build(layer)
+
+func draw_roads(layer: Node2D) -> void:
 	for road in Realm.ROADS:
 		var points := PackedVector2Array(road)
-		draw_polyline(points,Color("#283b32"),44,true)
-		draw_polyline(points,Color("#8d8060"),35,true)
-		draw_polyline(points,Color("#aa9670"),24,true)
+		layer.draw_polyline(points,Color("#283b32"),44,true)
+		layer.draw_polyline(points,Color("#8d8060"),35,true)
+		layer.draw_polyline(points,Color("#aa9670"),24,true)
 		for i in range(points.size()-1):
 			var a := points[i]
 			var b := points[i+1]
 			for j in range(1,maxi(1,int(a.distance_to(b)/38))):
 				var q: Vector2 = a.move_toward(b,j*38.0)
-				draw_rect(Rect2(q+Vector2(4,2),Vector2(4,2)),Color("#c4b083"))
+				layer.draw_rect(Rect2(q+Vector2(4,2),Vector2(4,2)),Color("#c4b083"))
 	for v in Realm.VILLAGES:
 		var p: Vector2 = v.pos
-		draw_circle(p,150,Color("#786d53"))
-		draw_circle(p,140,Color("#8b7b58"))
-		draw_circle(p,32,Color("#564c41"))
-		draw_circle(p,25,Color("#c4b38a"))
-		draw_circle(p,19,Color("#526b67"))
-		draw_circle(p,14,Color("#83a9a2"))
+		layer.draw_circle(p,150,Color("#786d53"))
+		layer.draw_circle(p,140,Color("#8b7b58"))
+		layer.draw_circle(p,32,Color("#564c41"))
+		layer.draw_circle(p,25,Color("#c4b38a"))
+		layer.draw_circle(p,19,Color("#526b67"))
+		layer.draw_circle(p,14,Color("#83a9a2"))
 		var garden := Rect2(p+Vector2(32,36),Vector2(48,58))
-		draw_rect(garden,Color("#4c4735"))
+		layer.draw_rect(garden,Color("#4c4735"))
 		for j in 5:
-			draw_line(garden.position+Vector2(7,j*11+6),garden.position+Vector2(42,j*11+6),Color("#a4ac67"),4)
+			layer.draw_line(garden.position+Vector2(7,j*11+6),garden.position+Vector2(42,j*11+6),Color("#a4ac67"),4)
+
+func add_objects(layer: Node2D) -> void:
+	var pen:=MeshPen.new()
 	for p in rocks:
-		draw_colored_polygon(PackedVector2Array([p+Vector2(-7,6),p+Vector2(-9,-2),p+Vector2(-3,-9),p+Vector2(7,-6),p+Vector2(9,5)]),Color("#758076"))
-		draw_line(p+Vector2(-6,-3),p+Vector2(0,-7),Color("#b2b8a0"),2)
+		pen.at(p)
+		pen.draw_colored_polygon(PackedVector2Array([p+Vector2(-7,6),p+Vector2(-9,-2),p+Vector2(-3,-9),p+Vector2(7,-6),p+Vector2(9,5)]),Color("#758076"))
+		pen.draw_line(p+Vector2(-6,-3),p+Vector2(0,-7),Color("#b2b8a0"),2)
 	for i in trees.size():
 		var p := trees[i]
+		pen.at(p)
 		var dark := p.distance_to(Vector2(650,1120)) < 390 or p.distance_to(Realm.ENEMY_CASTLE) < 420
-		tree_sprite(p,i,dark)
-	for h in houses: house(h.pos,h.roof)
-	castle(Realm.CAPITAL,false)
-	castle(Realm.ENEMY_CASTLE,true)
+		tree_sprite(pen,p,i,dark)
+	for h in houses:
+		pen.at(h.pos)
+		house(pen,h.pos,h.roof)
+	pen.at(Realm.CAPITAL)
+	castle(pen,Realm.CAPITAL,false)
+	pen.at(Realm.ENEMY_CASTLE)
+	castle(pen,Realm.ENEMY_CASTLE,true)
 	for l in Realm.LANDMARKS:
 		if l.kind == "shard":
 			var p: Vector2 = l.pos
-			draw_circle(p,55,Color("#4b4944"))
-			draw_arc(p,46,0,TAU,24,Color("#9b9b81"),4)
+			pen.at(p)
+			pen.draw_circle(p,55,Color("#4b4944"))
+			pen.draw_arc(p,46,0,TAU,24,Color("#9b9b81"),4)
 			for i in 6:
 				var q := p+Vector2.from_angle(i*TAU/6)*44
-				draw_rect(Rect2(q-Vector2(7,15),Vector2(14,24)),Color("#6d7772"))
-				draw_rect(Rect2(q-Vector2(7,15),Vector2(14,4)),Color("#a9aca0"))
-			draw_colored_polygon(PackedVector2Array([p+Vector2(0,-25),p+Vector2(12,0),p+Vector2(0,23),p+Vector2(-12,0)]),Color("#b3d6d1"))
-	for v in Realm.VILLAGES: draw_sign(v.pos+Vector2(0,-163),v.name,Color("#efe2b8"))
-	for l in Realm.LANDMARKS: draw_sign(l.pos+Vector2(0,-174 if l.kind != "shard" else -76),l.name,Color("#f0d7b4"))
+				pen.draw_rect(Rect2(q-Vector2(7,15),Vector2(14,24)),Color("#6d7772"))
+				pen.draw_rect(Rect2(q-Vector2(7,15),Vector2(14,4)),Color("#a9aca0"))
+			pen.draw_colored_polygon(PackedVector2Array([p+Vector2(0,-25),p+Vector2(12,0),p+Vector2(0,23),p+Vector2(-12,0)]),Color("#b3d6d1"))
+	pen.build(layer)
 
-func draw_sign(p: Vector2, word: String, c: Color) -> void:
+func draw_signs(layer: Node2D) -> void:
+	for v in Realm.VILLAGES: draw_sign(layer,v.pos+Vector2(0,-163),v.name,Color("#efe2b8"))
+	for l in Realm.LANDMARKS: draw_sign(layer,l.pos+Vector2(0,-174 if l.kind != "shard" else -76),l.name,Color("#f0d7b4"))
+
+func draw_sign(layer: Node2D, p: Vector2, word: String, c: Color) -> void:
 	var w := font.get_string_size(word,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x
-	draw_rect(Rect2(p-Vector2(w/2+9,20),Vector2(w+18,28)),Color("#1d302d"))
-	draw_string(font,p-Vector2(w/2,0),word,HORIZONTAL_ALIGNMENT_LEFT,-1,20,c)
+	layer.draw_rect(Rect2(p-Vector2(w/2+9,20),Vector2(w+18,28)),Color("#1d302d"))
+	layer.draw_string(font,p-Vector2(w/2,0),word,HORIZONTAL_ALIGNMENT_LEFT,-1,20,c)
 
-func tree_sprite(p: Vector2, i: int, dark: bool) -> void:
+func tree_sprite(pen: MeshPen, p: Vector2, i: int, dark: bool) -> void:
 	var s := 0.75 + float(i%6)*0.10
-	draw_circle(p+Vector2(6,7)*s,18*s,Color(0.10,0.16,0.13,0.45))
-	draw_rect(Rect2(p-Vector2(4,14)*s,Vector2(8,19)*s),Color("#664d39"))
+	pen.draw_circle(p+Vector2(6,7)*s,18*s,Color(0.10,0.16,0.13,0.45))
+	pen.draw_rect(Rect2(p-Vector2(4,14)*s,Vector2(8,19)*s),Color("#664d39"))
 	var c := Color("#203c36") if dark else Color("#285443")
 	var light := Color("#39534c") if dark else Color("#44765a")
 	for j in 3:
 		var h := float(j)*12*s
-		draw_colored_polygon(PackedVector2Array([p+Vector2(0,-48)*s+Vector2(0,h),p+Vector2(-23,-15)*s+Vector2(0,h),p+Vector2(23,-15)*s+Vector2(0,h)]),c)
-	draw_colored_polygon(PackedVector2Array([p+Vector2(0,-48)*s,p+Vector2(-17,-14)*s,p+Vector2(1,-20)*s]),light)
+		pen.draw_colored_polygon(PackedVector2Array([p+Vector2(0,-48)*s+Vector2(0,h),p+Vector2(-23,-15)*s+Vector2(0,h),p+Vector2(23,-15)*s+Vector2(0,h)]),c)
+	pen.draw_colored_polygon(PackedVector2Array([p+Vector2(0,-48)*s,p+Vector2(-17,-14)*s,p+Vector2(1,-20)*s]),light)
 
-func house(p: Vector2, roof: Color) -> void:
-	draw_rect(Rect2(p+Vector2(-28,-15),Vector2(65,46)),Color(0.1,0.12,0.1,0.45))
-	draw_rect(Rect2(p-Vector2(31,23),Vector2(62,47)),Color("#d1b98c"))
-	draw_rect(Rect2(p-Vector2(31,23),Vector2(62,6)),Color("#6d6354"))
-	draw_rect(Rect2(p+Vector2(-29,19),Vector2(58,5)),Color("#66503c"))
+func house(pen: MeshPen, p: Vector2, roof: Color) -> void:
+	pen.draw_rect(Rect2(p+Vector2(-28,-15),Vector2(65,46)),Color(0.1,0.12,0.1,0.45))
+	pen.draw_rect(Rect2(p-Vector2(31,23),Vector2(62,47)),Color("#d1b98c"))
+	pen.draw_rect(Rect2(p-Vector2(31,23),Vector2(62,6)),Color("#6d6354"))
+	pen.draw_rect(Rect2(p+Vector2(-29,19),Vector2(58,5)),Color("#66503c"))
 	for x in [-17,17]:
-		draw_rect(Rect2(p+Vector2(x-7,-5),Vector2(14,15)),Color("#533f32"))
-		draw_rect(Rect2(p+Vector2(x-4,-2),Vector2(8,8)),Color("#f2d695"))
-	draw_rect(Rect2(p+Vector2(-6,2),Vector2(12,22)),Color("#524235"))
-	draw_colored_polygon(PackedVector2Array([p+Vector2(-41,-18),p+Vector2(-29,-49),p+Vector2(29,-49),p+Vector2(41,-18)]),roof.darkened(0.28))
-	draw_colored_polygon(PackedVector2Array([p+Vector2(-41,-18),p+Vector2(-29,-49),p+Vector2(0,-49),p+Vector2(0,-18)]),roof)
-	for j in 3: draw_line(p+Vector2(-34,-23-j*8),p+Vector2(34,-23-j*8),roof.darkened(.22),2)
+		pen.draw_rect(Rect2(p+Vector2(x-7,-5),Vector2(14,15)),Color("#533f32"))
+		pen.draw_rect(Rect2(p+Vector2(x-4,-2),Vector2(8,8)),Color("#f2d695"))
+	pen.draw_rect(Rect2(p+Vector2(-6,2),Vector2(12,22)),Color("#524235"))
+	pen.draw_colored_polygon(PackedVector2Array([p+Vector2(-41,-18),p+Vector2(-29,-49),p+Vector2(29,-49),p+Vector2(41,-18)]),roof.darkened(0.28))
+	pen.draw_colored_polygon(PackedVector2Array([p+Vector2(-41,-18),p+Vector2(-29,-49),p+Vector2(0,-49),p+Vector2(0,-18)]),roof)
+	for j in 3: pen.draw_line(p+Vector2(-34,-23-j*8),p+Vector2(34,-23-j*8),roof.darkened(.22),2)
 
-func castle(p: Vector2, evil: bool) -> void:
+func castle(pen: MeshPen, p: Vector2, evil: bool) -> void:
 	var c := Color("#55545d") if evil else Color("#b2b6a8")
 	var accent := Color("#b2555b") if evil else Color("#72c3bd")
-	draw_rect(Rect2(p-Vector2(82,75),Vector2(164,116)),Color("#26322f"))
-	draw_rect(Rect2(p-Vector2(75,77),Vector2(150,113)),c)
+	pen.draw_rect(Rect2(p-Vector2(82,75),Vector2(164,116)),Color("#26322f"))
+	pen.draw_rect(Rect2(p-Vector2(75,77),Vector2(150,113)),c)
 	for y in range(-64,30,13):
-		draw_line(p+Vector2(-70,y),p+Vector2(70,y),c.darkened(.25),2)
+		pen.draw_line(p+Vector2(-70,y),p+Vector2(70,y),c.darkened(.25),2)
 	for x in [-75,0,75]:
-		draw_rect(Rect2(p+Vector2(x-21,-114),Vector2(42,151)),c.darkened(0.12))
+		pen.draw_rect(Rect2(p+Vector2(x-21,-114),Vector2(42,151)),c.darkened(0.12))
 		for k in 3:
-			draw_rect(Rect2(p+Vector2(x-20+k*15,-124),Vector2(12,14)),c.lightened(0.12))
-		draw_rect(Rect2(p+Vector2(x-5,-92),Vector2(10,24)),Color("#293231"))
-		draw_line(p+Vector2(x,-124),p+Vector2(x,-154),Color("#d0c6a8"),3)
-		draw_colored_polygon(PackedVector2Array([p+Vector2(x,-153),p+Vector2(x+28,-143),p+Vector2(x,-133)]),accent)
-	draw_rect(Rect2(p+Vector2(-18,-12),Vector2(36,48)),Color("#362d2d"))
-	draw_arc(p+Vector2(0,-11),18,PI,TAU,20,Color("#362d2d"),16)
+			pen.draw_rect(Rect2(p+Vector2(x-20+k*15,-124),Vector2(12,14)),c.lightened(0.12))
+		pen.draw_rect(Rect2(p+Vector2(x-5,-92),Vector2(10,24)),Color("#293231"))
+		pen.draw_line(p+Vector2(x,-124),p+Vector2(x,-154),Color("#d0c6a8"),3)
+		pen.draw_colored_polygon(PackedVector2Array([p+Vector2(x,-153),p+Vector2(x+28,-143),p+Vector2(x,-133)]),accent)
+	pen.draw_rect(Rect2(p+Vector2(-18,-12),Vector2(36,48)),Color("#362d2d"))
+	pen.draw_arc(p+Vector2(0,-11),18,PI,TAU,20,Color("#362d2d"),16)

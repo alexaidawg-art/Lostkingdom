@@ -198,7 +198,8 @@ func decide(n: Dictionary,danger: bool) -> void:
 	var a: String=mind.choose(context(n,danger))
 	var proposal: Dictionary=llm_proposals.get(int(n.id),{})
 	llm_proposals.erase(int(n.id))
-	if not proposal.is_empty() and int(proposal.expires)>=turn and allowed.has(proposal.action):
+	# A starving villager ignores the LLM: chatting while penniless and hungry could kill them.
+	if not proposal.is_empty() and int(proposal.expires)>=turn and allowed.has(proposal.action) and n.reserve>=25:
 		a=proposal.action
 		llm_actions+=1
 	# A starving non-farmer can seek a stocked nearby market when the home market is empty.

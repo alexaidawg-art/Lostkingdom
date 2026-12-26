@@ -32,3 +32,12 @@ Without the generated native runtime or model the project still runs using its t
 ## Upgrade benchmark
 
 One Qwen3 model and one 768-token context are shared, with a 512-token prompt cap and 112-token generation cap. The context is cleared per request; no per-NPC KV cache is retained. The simulation continues while the worker runs. The Qwen debug APK has a new app ID and separate save; v0.3 remains a lightweight comparison build. SmolLM2-360M is a candidate for a future separate low-memory profile, not bundled here. Phone performance, semantic accuracy, battery, and peak memory are not established by desktop CI.
+
+## Speed and dialogue checks (v0.4.1)
+
+- **Optimized kernels:** v0.4.0 and earlier statically linked ggml's portable CPU kernels by accident, because they are weak symbols that a static link keeps in preference to the optimized ones. Reading the prompt took most of a 33-37 second reply. `native/CMakeLists.txt` now links all of ggml-cpu, and `native/build.sh` fails if the portable kernels are selected again.
+- **Android processors:** the ARM build uses dot-product instructions (`armv8.2-a+dotprod`, most phones since about 2018). The library checks for them before loading the model; an older phone keeps the embedded model instead of crashing.
+- **Prompt reuse:** the unchanged system instructions stay in the KV cache between requests, and only the rest is read again.
+- **Choosing words:** the grammar checks the 256 most likely tokens first, and the whole vocabulary only if none is legal.
+- **Timings:** the journal shows the last reply's total, reading and writing time. Use these for phone measurements.
+- **Dialogue test:** `tests/dialogue_eval.gd` asks the real model 20 questions covering identity, needs, memory, attribution, unknown facts, impossible actions and prompt injection. Its relevance score is a keyword check for comparing versions, not proof of understanding.
