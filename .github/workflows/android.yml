@@ -156,7 +156,7 @@ jobs:
           ! grep -F 'SmolLM2-135M-Instruct-Q4_K_M.gguf' /tmp/apk-files.txt
           ! grep -F 'libkingdom_llama.linux.x86_64.so' /tmp/apk-files.txt
           echo "APK contains ARM64 native runtime and GGUF."
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/LostKingdom.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs build/LostKingdom.apk
       - uses: actions/upload-artifact@v4
         with:
           name: LostKingdom-Qwen3-Android-debug
