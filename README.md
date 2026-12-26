@@ -10,7 +10,7 @@ An original Android-first top-down RPG and autonomous-village experiment, built 
 
 **Godot:** open `project.godot` and press Run (F6/F5 from the editor; use F5 to run the project). The project has no required external libraries or model downloads.
 
-**Android:** open [Actions](https://github.com/alexaidawg-art/Lostkingdom/actions), select a successful **Test and build Android** run, download `LostKingdom-LLM-Android-debug`, extract the ZIP, and install the APK on an ARM64 Android phone. The artifact is a debug build, not a Play Store release. The native edition has a separate debug app ID and save from v0.1; real handset compatibility still needs verification. A project ZIP is importable in the Godot Android editor without the APK.
+**Android:** open [Actions](https://github.com/alexaidawg-art/Lostkingdom/actions), select a successful **Test and build Android** run, download `LostKingdom-Qwen3-Android-debug`, extract the ZIP, and install the APK on an ARM64 Android phone. The artifact is a debug build, not a Play Store release. The native edition has a separate debug app ID and save from v0.1; real handset compatibility still needs verification. A project ZIP is importable in the Godot Android editor without the APK.
 
 | Action | Desktop | Phone |
 |---|---|---|
@@ -34,13 +34,17 @@ At a village's central well, open the market to buy rations or healing draughts.
 - Food is consumed, purchased from finite market inventories at scarcity-driven prices, or produced by farmers. Periodic crop blights and spoilage create local food shortages; desperate residents may seek stocked neighboring villages. Long travel and work burn more energy than rest. Zero energy damages vitality; zero vitality causes persistent death. These are fictional game mechanics.
 - A staggered scheduler advances one resident's cognition every 0.65 game seconds. World time pauses when a menu is open or the application is not running.
 - An original tiny **11,548-parameter quantized autoregressive neural language model** chooses among seven bounded actions and generates short state-conditioned sentences. It does not understand arbitrary conversation. The weights are bundled in `models/village_mind.json`, and inference is entirely inside GDScript.
-- **Native GGUF LLM edition:** one shared SmolLM2-135M-Instruct Q4_K_M model with llama.cpp, enabled by default when packaged. Each villager supplies their own state and memories, and a worker thread generates a constrained action and short conversational response. Native model turns are staggered; the tiny GDScript model remains available for all other decisions. The simulation authoritatively validates action proposals and consumes them on normal turns. Source-only builds can optionally use a same-device loopback server. See [local model setup](docs/local-llm.md).
+- **Native GGUF LLM edition:** one shared Qwen3-0.6B Q4_K_M model with llama.cpp, enabled by default when packaged. Each villager supplies their own state and memories, and a worker thread generates a constrained action and short conversational response. Native model turns are staggered; the tiny GDScript model remains available for all other decisions. The simulation authoritatively validates action proposals and consumes them on normal turns. Source-only builds can optionally use a same-device loopback server. See [local model setup](docs/local-llm.md).
 
 ## v0.3 communication experiment
 
 Speech is a physical world event. Players and villagers use the same 2/6/12-tile whisper/talk/shout ranges (one tile is 24 world units). Walls and trees attenuate sound. Bubbles display for three gameplay seconds, at most twelve words; only living villagers in earshot at emission receive a memory. NPCs can respond to or relay local speech, with cooldowns and bounded chain depth. The LLM sees its own role/needs, nearby people, actual heard words and attributed memories, not global dialogue. Player utterances take priority at the next available inference slot. Existing v1 save schema is supported; active bubbles and hearing inboxes are ephemeral.
 
 The v0.3 debug APK uses a separate package ID to coexist with the v0.2 debug app without deleting either save. It is not an in-place upgrade. See [living-world roadmap](docs/living-world-roadmap.md).
+
+## v0.4 model experiment
+
+Qwen3 runs locally with a pinned 484 MB GGUF, non-thinking template, one shared bounded context and grammar-constrained actions. The separate v0.4 package can coexist with v0.3 for comparison. No second model is loaded; the embedded tiny model handles fallback and other NPC turns. Model latency, RAM use and semantic quality require handset benchmarking.
 
 ## Validation
 

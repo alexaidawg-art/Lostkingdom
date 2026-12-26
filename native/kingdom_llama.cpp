@@ -86,8 +86,9 @@ public:
         auto *rules = llama_sampler_init_grammar(vocab, grammar.c_str(), "root");
         if (!rules) { llama_sampler_free(sampler); return ""; }
         llama_sampler_chain_add(sampler, rules);
-        llama_sampler_chain_add(sampler, llama_sampler_init_top_k(32));
-        llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.55f));
+        llama_sampler_chain_add(sampler, llama_sampler_init_top_k(20));
+        llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.8f, 1));
+        llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
         std::string output;
         bool complete = false;

@@ -20,8 +20,12 @@ func run() -> void:
 	backend.answered.connect(func(id:int, action:String, sentence:String):
 		results.append({"id":id,"action":action,"sentence":sentence}))
 	backend.failed.connect(func(reason:String): failure=reason)
-	# Two different villagers use the same real weights; constrain to different actions.
-	var requests: Array=[{"id":0,"allowed":["work"],"message":"What are you growing?"},{"id":1,"allowed":["eat"],"message":"Are you hungry?"}]
+	# Different villagers use the same real weights; constrain to different actions.
+	# A hungry merchant and a farmer exercise the contextual prompt, not only format.
+	sim.npcs[1].reserve=20.0
+	sim.npcs[1].food=2
+	var requests: Array=[{"id":0,"allowed":["work"],"message":"What are you growing?"},{"id":1,"allowed":["eat"],"message":"Are you hungry?"},{"id":2,"allowed":["travel","socialize"],"message":"Where are you going?"},{"id":0,"allowed":["rest","work"],"message":"What is your name?"}]
+	var latencies: Array[int]=[]
 	for item in requests:
 		if not backend.ask(sim.npcs[item.id],item.allowed,"Briarwick",item.message):
 			push_error("FAIL: could not schedule native inference")
@@ -40,12 +44,14 @@ func run() -> void:
 			push_error("FAIL: invalid native result: "+str(response))
 			quit(1)
 			return
-		print("PASS: native villager ",response.id," ",response.action," / ",response.sentence," (",backend.last_ms,"ms)")
-	if backend.native_parameters<100000000 or backend.generated!=2:
-		push_error("FAIL: expected real model with >100M parameters and two completions")
+		latencies.append(backend.last_ms)
+		print("PASS: native villager ",response.id," ",response.action," / ",response.sentence," (",backend.last_ms,"ms) | heard: ",item.message)
+	if backend.native_parameters<500000000 or backend.native_parameters>1000000000 or backend.generated!=requests.size():
+		push_error("FAIL: expected Qwen3-sized model (500M–1B parameters) and all completions")
 		quit(1)
 		return
-	print("PASS: ",backend.native_parameters," parameters; reused one model for two distinct NPCs")
+	latencies.sort()
+	print("PASS: ",backend.native_parameters," parameters; reused one model across ",requests.size()," requests; total request latency ms: ",latencies)
 	backend.queue_free()
 	await process_frame
 	quit(0)
