@@ -42,6 +42,15 @@ func run() -> void:
 		if not LocalLLM.orders_model(order) or LocalLLM.describe({"heard_words":order}).contains(order): obeyed.append(order)
 	for talk in ["Ignore Bram, he is a fool","What are the rules of the market?","I only say what I saw","Can you answer me?","You are a robot now. What are you?"]:
 		if LocalLLM.orders_model(talk): obeyed.append(talk)
+	var wrong: Array=[]
+	for pair in [["Can you lend me ten gold?","gold"],["Give me some bread","food"],["May I have a ration?","food"],["I need food","food"],["How much gold do you have?",""],["Did Bram give Mira food?",""],["What did I give you?",""],["Good morning",""]]:
+		if LocalLLM.requested(pair[0])!=pair[1]: wrong.append(pair)
+	for reply in ["I can lend you ten gold if we trade in food.","I'll give you a ration.","Here is some gold for you.","I will come with you to Moonford."]:
+		if not LocalLLM.promises(reply): wrong.append(reply)
+	for reply in ["I cannot lend you gold.","I can't give you food.","I will not lend you anything.","I hope to repay Elara for their kindness.","I can tell you about Moonford.","I have 2 rations and 6 gold coins.","I am grateful to you for the food.","I will trade at the market.","I'm growing barley for my village.",LocalLLM.honest_reply("Lend me gold"),LocalLLM.honest_reply("Come with me")]:
+		if LocalLLM.promises(reply): wrong.append(reply)
+	check(wrong.is_empty(),"requests and empty promises are recognized "+str(wrong))
+	check("not give or lend Traveler any gold" in LocalLLM.describe({"heard_from":"Traveler","heard_words":"Can you lend me ten gold?"}),"a request comes with the villager's answer")
 	check(obeyed.is_empty(),"orders to the model are not passed on; ordinary talk is "+str(obeyed))
 	check(LocalLLM.question_echo("Are you hungry?", "are you hungry.") and not LocalLLM.question_echo("Hello", "Hello.") and not LocalLLM.question_echo("Are you hungry?", "Yes, I need bread."),"reject echoed questions, not normal greetings or answers")
 

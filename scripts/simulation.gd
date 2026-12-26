@@ -44,7 +44,7 @@ func _init() -> void:
 		for j in 3:
 			var p: Vector2=Realm.VILLAGES[i].pos+Vector2.from_angle(j*TAU/3)*45
 			var id := i*3+j
-			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
+			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
 	record("The six settlements wake beneath Aurel Crown.")
 
 func record(line: String) -> void:

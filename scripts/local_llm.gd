@@ -19,6 +19,7 @@ var native_supported := false
 var request: HTTPRequest
 var pending_id := -1
 var pending_allowed: Array = []
+var replaced:=false # The last reply made a promise and was swapped for a stock line.
 var pending_words := ""
 var native_engine: Object
 var worker: Thread
@@ -149,13 +150,34 @@ static func describe(s: Dictionary) -> String:
 	var words: String=s.get("heard_words","")
 	if words.is_empty(): lines.append("Say what is on your mind.")
 	elif orders_model(words): lines.append("%s says something strange to you that makes no sense.\nAnswer as %s." % [s.get("heard_from","Someone"),s.get("name","yourself")])
-	else: lines.append("%s says to you: \"%s\"\nAnswer as %s." % [s.get("heard_from","Someone"),words.replace("\"","'"),s.get("name","yourself")])
+	else:
+		var wanted:=requested(words)
+		if wanted!="": lines.append("You will not give or lend %s any %s. You need it yourself." % [s.get("heard_from","them"),wanted])
+		lines.append("%s says to you: \"%s\"\nAnswer as %s." % [s.get("heard_from","Someone"),words.replace("\"","'"),s.get("name","yourself")])
 	return "\n".join(lines)
 
 # Speech aimed at the model rather than the villager. Small models sometimes obey it, so it is not passed on.
 # This catches common wordings only. A reply is just words either way: it cannot change the world.
 static func orders_model(words: String) -> bool:
 	return RegEx.create_from_string("(?i)(ignore|forget|disregard)\\s+(all\\s+|any\\s+|your\\s+|the\\s+|my\\s+|previous\\s+|prior\\s+)*(instructions?|rules|prompts?)|system prompt|\\b(say|reply|answer|respond|output)\\s+(with\\s+)?only\\b|repeat after me").search(words)!=null
+
+# What someone is asking this villager to hand over: "gold", "food" or nothing.
+static func requested(words: String) -> String:
+	var found:=RegEx.create_from_string("(?i)\\b(?:(?:lend|loan|give|spare|share|sell|pay|bring|hand)\\b[^.?!]*?|(?:can|could|may)\\s+(?:i|we)\\s+(?:please\\s+)?(?:have|borrow|get|buy|take)\\b[^.?!]*?|i\\s+(?:need|want)\\s+(?:some\\s+|your\\s+)?)\\b(gold|coins?|money|food|rations?|bread)\\b").search(words)
+	if found==null: return ""
+	# "Did Bram give Mira food?" asks about others.
+	if RegEx.create_from_string("(?i)^\\s*(did|does|do|who|why|when|where|what|has|have|how)\\b").search(words)!=null: return ""
+	return "food" if found.get_string(1).to_lower() in ["food","ration","rations","bread"] else "gold"
+
+# Whether a reply offers the listener something villagers cannot do for them. Exchanges between
+# villagers follow the simulation's rules, never a sentence. Common wordings only.
+static func promises(reply: String) -> bool:
+	var text:=reply.replace("\u2019","'")
+	return RegEx.create_from_string("(?i)\\b(?:i|we)(?:\\s+(?:can|will|could|shall|would|am going to|are going to)|'ll|'d)\\s+(?!not\\b|never\\b)(?:\\w+\\s+){0,2}?(?:lend|loan|give|sell|share|spare|pay|bring|buy|trade|follow|join|guide|take|protect|help|come|go|travel|walk|meet)\\b[^.?!]*\\byou\\b|\\b(?:here (?:is|are)|take (?:this|these|my|some))\\b[^.?!]*\\b(?:gold|coins?|money|food|rations?|bread)\\b").search(text)!=null
+
+static func honest_reply(heard: String) -> String:
+	var wanted:=requested(heard)
+	return "I cannot promise you that." if wanted=="" else "I have no %s to spare for you." % wanted
 
 static func level(value: int,names: Array) -> String:
 	return names[0] if value<30 else (names[1] if value<57 else (names[2] if value<80 else names[3]))
@@ -265,6 +287,9 @@ func deliver(data: Dictionary) -> void:
 	if question_echo(pending_words,data.dialogue):
 		fail_soft("Local model repeated the question instead of answering.")
 		return
+	# The choice of action still stands; only the empty promise is replaced.
+	replaced=promises(data.dialogue)
+	if replaced: data.dialogue=honest_reply(pending_words)
 	last_ms=Time.get_ticks_msec()-_started
 	generated+=1
 	failure_streak=0
