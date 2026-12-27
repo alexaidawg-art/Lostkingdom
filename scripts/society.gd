@@ -621,7 +621,7 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 	# Qwen3 answers unrelated questions with its goal, so in conversation a long-term one is mentioned
 	# only if asked about. Hunger, debts and grievances always are.
 	var private: bool=not mentioned.is_empty() and GOALS.has(goal.kind) and RegEx.create_from_string("(?i)\\b(goals?|plans?|planning|hopes?|hoping|dreams?|wish|want|going|doing|today|tomorrow)\\b").search(mentioned)==null
-	return {"family":sim.family.told(n),"goal":"" if private else goal_text(n,goal),"facts":facts,"people":attitudes(n),"options":options,"targets":targets,"sells_at":price_for_traveler(n) if sells_to_traveler(n) else 0}
+	return {"family":sim.family.told(n,mentioned),"goal":"" if private else goal_text(n,goal),"facts":facts,"people":attitudes(n),"options":options,"targets":targets,"sells_at":price_for_traveler(n) if sells_to_traveler(n) else 0}
 
 func attitudes(n: Dictionary) -> Array:
 	var lines: Array=[]

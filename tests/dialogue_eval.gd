@@ -109,6 +109,7 @@ func longest(engine: Object) -> bool:
 	for id in [15,16]: sim.npcs[id].parents=[4]
 	var known: Dictionary=sim.society.inner_state(n)
 	known.speaker="Traveler"
+	known.family=sim.family.told(n,"family")
 	known.nearby=["Kestrel (wanderer)","Cassian (baker)","Nessa (farmer)"]
 	known.options={"confront":"accuse Kestrel of taking your food","give":"give food to Kestrel, who is starving","socialize":"share news with neighbors"}
 	var reply: Dictionary=LLM._native_compute(engine,LLM.build_native_prompt(LLM.situation_for(n,"The Wraithwood","Tell me honestly whether you believe the strange stories about Kestrel and the missing food from the market of Raven's Rest?",known,known.options.keys())),PackedStringArray(known.options.keys()))

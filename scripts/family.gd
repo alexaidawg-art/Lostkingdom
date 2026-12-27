@@ -400,8 +400,11 @@ func about(n: Dictionary) -> String:
 	if is_child(n): parts.append("child of "+listed(n.parents.map(func(id): return sim.npcs[id].name)))
 	return ", ".join(parts)
 
-# For the villager's own prompt. Short: a small model repeats whatever it is given.
-func told(n: Dictionary) -> String:
+# For the villager's own prompt, and only when it was asked about: Qwen3 answers unrelated questions
+# with its age. Naming a relative counts as asking.
+func told(n: Dictionary,mentioned: String) -> String:
+	var kin:=household(n).any(func(id): return mentioned.containsn(sim.npcs[id].name))
+	if not kin and RegEx.create_from_string("(?i)\\b(old|age|young|born|famil(y|ies)|marr(y|ied|iage)|wife|husband|spouse|partner|child|children|kids?|sons?|daughters?|parents?|mother|father|love)\\b").search(mentioned)==null: return ""
 	var text: String="You are %d years old." % age(n)
 	if n.partner>=0: text+=" You are married to %s." % sim.npcs[n.partner].name
 	var young:=living(children(n)).slice(0,2).map(func(id): return sim.npcs[id].name)

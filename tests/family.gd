@@ -255,6 +255,7 @@ func screens() -> void:
 	wed(sim,0,1)
 	var n: Dictionary=sim.family.birth(sim.npcs[0],sim.npcs[1])
 	check(game.npc_details(sim.npcs[0],"Hi").contains("married to Bram, parent of "+n.name) and game.npc_details(n,"Hi").contains("child of Elara and Bram"),"the panel shows the family")
-	check(sim.family.told(sim.npcs[0]).contains("married to Bram"),"a villager's prompt names their family")
+	check(sim.family.told(sim.npcs[0],"Are you married?").contains("married to Bram") and sim.family.told(sim.npcs[0],"Where is Bram?")!="","a villager asked about their family can answer")
+	check(sim.family.told(sim.npcs[0],"Are you hungry?")=="" and sim.society.inner_state(sim.npcs[0]).family=="","and is not told about it otherwise")
 	check(sim.player_visit(n) in Family.CHILD_LINES,"a child answers simply")
 	check(LocalLLM.ACTIONS.has("propose"),"the model may choose a proposal the rules allow")
