@@ -791,6 +791,30 @@ func chain() -> void:
 	for stock in range(0,41):
 		market.food=stock
 		if sim.deal_price("sell food")>sim.deal_price("buy food"): check(false,"a market never pays more for bread than it charges")
+	# Saving and loading does not rest the Traveler.
+	sim.traveler.merge({"wheat":3,"flour":0},true)
+	check(sim.traveler_work("mill"),"the Traveler works again")
+	sim.turn+=5
+	var saved: Dictionary=JSON.parse_string(JSON.stringify(sim.serialize()))
+	var fresh=Simulation.new()
+	fresh.traveler.wheat=2
+	check(fresh.restore(saved.duplicate(true)) and not fresh.traveler_work("mill"),"a restored world remembers the Traveler is tired")
+	fresh.turn+=12
+	check(not fresh.traveler_work("mill"),"until the very last turn")
+	fresh.turn+=1
+	check(fresh.traveler_work("mill"),"and then lets them work")
+	var rested: Dictionary=saved.duplicate(true)
+	rested.erase("traveler_works_at")
+	check(fresh.restore(rested) and fresh.traveler_works_at==0,"an older save starts rested, even in a running world")
+	var odd: Dictionary=saved.duplicate(true)
+	odd.traveler_works_at=999999
+	check(fresh.restore(odd) and fresh.traveler_works_at==fresh.turn+fresh.npcs.size(),"a wait is never longer than one round")
+	for edit in [["traveler_works_at","soon"],["npc",-1],["market",-1]]:
+		odd=saved.duplicate(true)
+		if edit[0]=="npc": odd.npcs[3].wheat=-1
+		elif edit[0]=="market": odd.markets[2].flour=-1
+		else: odd[edit[0]]=edit[1]
+		check(not fresh.restore(odd),"refuses a broken %s value" % edit[0])
 	# Saves from before the chain.
 	var text:=JSON.stringify(sim.serialize())
 	var copy=Simulation.new()

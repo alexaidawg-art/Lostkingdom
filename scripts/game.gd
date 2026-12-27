@@ -375,7 +375,7 @@ func work_here(job: String) -> void:
 	if modal!="market": return
 	var before: int=provisions
 	if (wheat if job=="mill" else flour)<=0: flash("You need a sack of %s first." % ("wheat" if job=="mill" else "flour"))
-	elif not sim.traveler_work(job): flash("You are still tired from the last batch. Come back in a moment.")
+	elif not sim.traveler_work(job): flash("You are tired from the last batch. Close the market and let some time pass.")
 	else: flash("Milled a sack of flour." if job=="mill" else "Baked %d ration%s." % [provisions-before,"" if provisions-before==1 else "s"])
 	open_market()
 

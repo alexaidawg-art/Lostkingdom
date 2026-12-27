@@ -582,7 +582,7 @@ func serialize() -> Dictionary:
 		# Errands are not saved, and older versions do not know these actions.
 		if Society.VERBS.has(row.action): row.action="socialize"
 		rows.append(row)
-	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village,"deeds":deeds,"thefts":thefts}
+	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village,"deeds":deeds,"thefts":thefts,"traveler_works_at":traveler_works_at}
 
 static func is_number(value) -> bool:
 	return value is int or (value is float and is_finite(value))
@@ -616,7 +616,7 @@ func restore(data: Dictionary) -> bool:
 		if not Mind.ACTIONS.has(n.action) and (n.alive or n.action!="deceased"): return false
 		n.pos=Vector2(float(raw.pos[0]),float(raw.pos[1]))
 		n.target=Vector2(float(raw.target[0]),float(raw.target[1]))
-		if n.id!=rows.size(): return false
+		if n.id!=rows.size() or n.wheat<0 or n.flour<0: return false
 		if n.home<0 or n.home>=markets.size() or n.village<0 or n.village>=markets.size(): return false
 		rows.append(n)
 	var new_markets: Array[Dictionary]=[]
@@ -626,10 +626,11 @@ func restore(data: Dictionary) -> bool:
 			if not m.has(key): m[key]=0 # Before v0.8.
 			if not is_number(m[key]): return false
 			m[key]=int(m[key])
+			if key in ["wheat","flour"] and m[key]<0: return false
 		new_markets.append(m)
 	var entries=data.get("journal",[])
 	if not entries is Array: return false
-	for key in ["day","hour","turn","total_actions","blight_village","deeds"]:
+	for key in ["day","hour","turn","total_actions","blight_village","deeds","traveler_works_at"]:
 		if data.has(key) and not is_number(data[key]): return false
 	var new_thefts=Society.restore_thefts(data.get("thefts"),rows,int(data.get("deeds",0)))
 	if new_thefts==null: return false
@@ -648,4 +649,6 @@ func restore(data: Dictionary) -> bool:
 	total_actions=int(data.get("total_actions",0))
 	blight_village=int(data.get("blight_village",-1))
 	deeds=int(data.get("deeds",0))
+	# Older saves have no cooldown, and none can be longer than one round of villagers.
+	traveler_works_at=clampi(int(data.get("traveler_works_at",0)),0,turn+npcs.size())
 	return true
