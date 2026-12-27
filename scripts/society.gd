@@ -6,11 +6,11 @@ const Realm = preload("res://scripts/realm.gd")
 const TRAVELER:=-1
 const UNKNOWN:=-2
 const ANYONE:=-3
-const VERBS := ["ask","steal","give","confront"] # Actions done to a particular person.
+const VERBS := ["ask","steal","give","confront","rob","arrest"] # Actions done to a particular person.
 const FEELINGS := ["trust","gratitude","fear","grudge"] # Friendship is npc.relations (npc.affinity for the Traveler).
-const KINDS := ["theft","gift","repayment","refusal","return"]
-const TIES := ["theft","gift","repayment","refusal","return","trade","tool"] # What lasting memory counts.
-const GOALS := ["store","save","explore","befriend"]
+const KINDS := ["theft","gift","repayment","refusal","return","robbery","arrest"]
+const TIES := ["robbery","arrest","theft","gift","repayment","refusal","return","trade","tool"] # What lasting memory counts.
+const GOALS := ["store","save","explore","befriend","patrol","raid","lie_low"]
 const REACH:=48.0
 const SIGHT:=150.0
 const MAX_PAST:=64
@@ -66,11 +66,11 @@ static func belief(n: Dictionary,deed: int) -> Dictionary:
 func witness(kind: String,actor: int,victim: int) -> void:
 	sim.deeds+=1
 	var fact:={"deed":sim.deeds,"kind":kind,"actor":actor,"victim":victim,"source":0,"hops":0,"certainty":1.0,"day":sim.day,"told":[],"settled":false}
-	if kind=="theft":
+	if kind in ["theft","robbery"]:
 		for key in sim.thefts.keys():
 			if sim.day-sim.thefts[key].day>GRIEVANCE_DAYS: sim.thefts.erase(key)
 		sim.thefts[str(sim.deeds)]={"thief":actor,"victim":victim,"day":sim.day,"returned":false}
-	var place: Vector2=sim.npcs[victim].pos
+	var place: Vector2=sim.person(victim).pos
 	for n in sim.npcs:
 		if not n.alive: continue
 		var id: int=n.id
@@ -133,7 +133,7 @@ func set_aside(n: Dictionary,fact: Dictionary) -> void:
 		n.past_deed=maxi(n.past_deed,int(n.past.pop_back().deed))
 
 func weight(n: Dictionary,fact: Dictionary) -> float:
-	var value: float={"theft":3.0,"gift":2.0,"repayment":1.0,"return":2.0,"refusal":0.5}[fact.kind]*fact.certainty
+	var value: float={"robbery":3.5,"arrest":1.5,"theft":3.0,"gift":2.0,"repayment":1.0,"return":2.0,"refusal":0.5}[fact.kind]*fact.certainty
 	if fact.actor==n.id or fact.victim==n.id: value*=3.0
 	return value-0.05*(sim.day-fact.day)
 
@@ -143,7 +143,17 @@ func react(n: Dictionary,fact: Dictionary,sign: float) -> void:
 	var c: float=fact.certainty*sign
 	var mine: bool=fact.victim==n.id
 	if mine and fact.certainty>=0.5: tally(n,fact,int(sign))
+	if not mine and n.role=="bandit" and actor>=0 and sim.npcs[actor].role=="bandit": return # Honor among thieves.
 	match fact.kind:
+		"robbery":
+			adjust(n,actor,"trust",(-6.0 if mine else -4.0)*c)
+			adjust(n,actor,"grudge",(8.0 if mine else (3.0 if friendship(n,fact.victim)>=5 else 0.0))*c)
+			adjust(n,actor,"fear",(6.0 if mine else 3.0)*(1.0-courage(n))*c)
+		"arrest":
+			if mine:
+				adjust(n,actor,"fear",6.0*c)
+				adjust(n,actor,"grudge",3.0*c)
+			else: adjust(n,actor,"trust",1.5*c)
 		"theft":
 			adjust(n,actor,"trust",(-6.0 if mine else -4.0)*c)
 			adjust(n,actor,"grudge",(10.0 if mine else (3.0 if friendship(n,fact.victim)>=5 else 0.0))*c)
@@ -171,7 +181,7 @@ static func tally(n: Dictionary,fact: Dictionary,change: int) -> void:
 func history(n: Dictionary,who: int,kind: String) -> String:
 	var times:=tie(n,who,kind)
 	var often: String="" if times==1 else (" twice" if times==2 else " %d times" % times)
-	var did: String={"theft":"has taken food from you","gift":"has given you food","repayment":"has repaid you with food","return":"has given back what they took from you","refusal":"has refused you food","trade":"has traded with you","tool":"has given you a tool"}[kind]
+	var did: String={"robbery":"has robbed you","arrest":"has arrested you","theft":"has taken food from you","gift":"has given you food","repayment":"has repaid you with food","return":"has given back what they took from you","refusal":"has refused you food","trade":"has traded with you","tool":"has given you a tool"}[kind]
 	return "%s %s%s." % [capital(name_of(who)),did,often]
 
 # Listeners take in a spoken belief. Each retelling is less certain, more so from someone mistrusted.
@@ -193,7 +203,7 @@ func gossip(n: Dictionary) -> Dictionary:
 	var top:=0.0
 	for fact in n.facts:
 		if fact.kind=="refusal" or sim.day-fact.day>GRIEVANCE_DAYS: continue
-		if fact.kind=="theft" and (fact.actor==n.id or (fact.actor!=UNKNOWN and fact.victim!=n.id and opinion(n,fact.actor)>=5.0)): continue # Own guilt, or covering for a friend.
+		if fact.kind in ["theft","robbery"] and (fact.actor==n.id or (fact.actor!=UNKNOWN and fact.victim!=n.id and opinion(n,fact.actor)>=5.0)): continue # Own guilt, or covering for a friend.
 		var audience:=0
 		for other in sim.npcs:
 			if other.alive and other.id!=n.id and other.id!=fact.actor and not fact.told.has(int(other.id)) and sim.speech.hearable(n.pos,other.pos,"talk",sim.speech_terrain): audience+=1
@@ -212,6 +222,8 @@ func spoken(n: Dictionary,fact: Dictionary) -> String:
 		"theft":
 			if fact.actor==UNKNOWN: return "Someone took my food! Did you see who?" if mine else "Someone took food from %s." % victim
 			line="%s took %s" % [actor,"my food" if mine else "food from "+victim]
+		"robbery": line="%s robbed %s" % [actor,victim]
+		"arrest": line="%s arrested %s" % [actor,victim]
 		"gift": line="%s gave food to %s" % [actor,victim]
 		"repayment": line="%s repaid %s with food" % [actor,victim]
 		"return": line="%s returned what they took from %s" % [actor,victim]
@@ -228,6 +240,8 @@ func recalled(n: Dictionary,fact: Dictionary) -> String:
 	var line:=""
 	match fact.kind:
 		"theft": line="%s took food from %s" % [actor,victim]+(" because you were starving" if fact.actor==me else "")
+		"robbery": line="%s robbed %s" % [actor,victim]
+		"arrest": line="%s arrested %s" % [actor,victim]
 		"gift": line="%s gave food to %s" % [actor,victim]
 		"repayment": line="%s repaid %s with food" % [actor,victim]
 		"return": line="%s gave back what they took from %s" % [actor,victim]
@@ -240,6 +254,9 @@ func recalled(n: Dictionary,fact: Dictionary) -> String:
 # --- Goals. A long-term goal lasts until it is met; pressing troubles come first.
 func current_goal(n: Dictionary) -> Dictionary:
 	if n.food==0 and n.reserve<45: return {"kind":"survive","who":UNKNOWN,"amount":0,"day":sim.day}
+	if n.role=="guard":
+		var suspect: int=sim.justice.wanted(n)
+		if suspect!=UNKNOWN: return {"kind":"arrest","who":suspect,"amount":0,"day":sim.day}
 	for fact in n.facts:
 		if fact.kind!="theft" or fact.victim!=n.id or fact.settled or sim.day-fact.day>GRIEVANCE_DAYS: continue
 		if fact.actor==UNKNOWN: return {"kind":"find_thief","who":UNKNOWN,"amount":fact.deed,"day":fact.day}
@@ -254,6 +271,7 @@ func current_goal(n: Dictionary) -> Dictionary:
 	return n.goal
 
 func met(n: Dictionary,goal: Dictionary) -> bool:
+	if goal.kind in ["patrol","raid","lie_low"]: return sim.justice.met(n,goal)
 	match goal.kind:
 		"store": return n.food>=goal.amount
 		"save": return n.gold>=goal.amount
@@ -262,6 +280,7 @@ func met(n: Dictionary,goal: Dictionary) -> bool:
 	return true
 
 func new_goal(n: Dictionary) -> Dictionary:
+	if n.role in ["guard","bandit"]: return sim.justice.new_goal(n)
 	# Occupation sets the usual goal; personality takes turns with it.
 	var last: String=n.goal.get("kind","")
 	if n.social and last!="befriend":
@@ -280,6 +299,10 @@ func goal_text(n: Dictionary,goal: Dictionary) -> String:
 		"find_thief": return "find out who took your food"
 		"confront": return "confront %s about your stolen food" % name_of(goal.who)
 		"repay": return "repay %s for their kindness" % name_of(goal.who)
+		"arrest": return "stop %s, who is accused of a crime" % name_of(goal.who)
+		"patrol": return "keep watch over "+Realm.VILLAGES[goal.who].name
+		"raid": return "find food and coins in "+Realm.VILLAGES[goal.who].name
+		"lie_low": return "stay out of sight for a while"
 		"store": return "store %d rations of food" % goal.amount
 		"save": return "save %d gold coins" % goal.amount
 		"explore": return "visit "+Realm.VILLAGES[goal.who].name
@@ -304,13 +327,18 @@ func candidates(n: Dictionary,danger: bool=false) -> Array:
 	# Farmers eat from their own fields. Others can only forage, which often fails.
 	var task: String=sim.job(n)
 	var wage: float=0.95 if harvest or (n.role!="farmer" and task in ["bake","cook"]) else 0.66
-	add.call("work",wage if hungry else 0.5+(0.1 if n.gold<4 else 0.0)+(0.15 if goal.kind in ["store","save"] else 0.0)+(0.15 if n.role!="farmer" and task in ["bake","mill"] else 0.0),"grow wheat" if harvest else ("tend the fields" if n.role=="farmer" else {"bake":"bake bread","mill":"mill flour","cook":"cook a plain meal","forage":"look for wild food","craft":"make tools to sell"}[task]))
-	add.call("rest",n.fatigue*0.75,"recover your strength")
+	add.call("work",wage if hungry else 0.5+(0.1 if n.gold<4 else 0.0)+(0.15 if goal.kind in ["store","save"] else 0.0)+(0.15 if n.role!="farmer" and task in ["bake","mill","patrol"] else 0.0)-(0.2 if task=="lurk" else 0.0),"grow wheat" if harvest else ("tend the fields" if n.role=="farmer" else {"bake":"bake bread","mill":"mill flour","cook":"cook a plain meal","forage":"look for wild food","craft":"make tools to sell","patrol":"keep watch over the village","lurk":"watch the road"}[task]))
+	add.call("rest",maxf(n.fatigue*0.75,0.6 if goal.kind=="lie_low" else 0.0),"recover your strength")
 	var news:=gossip(n)
 	var chat: float=0.35+(0.2 if n.social else 0.0)+(0.15 if not news.is_empty() else 0.0)+(0.15 if goal.kind=="befriend" else 0.0)+(0.3 if goal.kind=="find_thief" else 0.0)
 	add.call("socialize",chat-(0.25 if n.action=="socialize" else 0.0)-(0.5 if hungry else 0.0),"ask who took your food" if goal.kind=="find_thief" else ("share news with neighbors" if not news.is_empty() else "talk with neighbors"))
 	var trip: float=0.3+(0.2 if n.explore else 0.0)+(0.15 if goal.kind=="explore" else 0.0)-(0.2 if n.action=="travel" else 0.0)-(0.4 if n.food==0 and n.reserve<60 else 0.0)
-	add.call("travel",0.97 if refuge else trip,"seek food in another village" if refuge else ("visit "+Realm.VILLAGES[goal.who].name if goal.kind=="explore" else "visit another village"))
+	if n.role in ["guard","bandit"]: trip=sim.justice.trip(n,goal)
+	# Setting out again at once would meet the same monster: people used to starve walking back and forth.
+	if sim.scares.get(int(n.id),0)>sim.turn:
+		trip=0.0
+		refuge=false
+	add.call("travel",0.97 if refuge else trip,"seek food in another village" if refuge else ("visit "+Realm.VILLAGES[goal.who].name if goal.kind in ["explore","patrol","raid"] else ("go back to the camp" if goal.kind=="lie_low" else "visit another village")))
 	if legal.has("eat"): add.call("eat",0.4+need*0.6 if n.reserve<60 else 0.05,"eat one ration")
 	if legal.has("trade"):
 		var sells: float=0.4+(0.15 if n.role=="baker" else 0.0)+(0.1 if goal.kind=="save" else 0.0)+0.05*n.goods if sim.can_sell(n) else 0.0
@@ -330,12 +358,13 @@ func candidates(n: Dictionary,danger: bool=false) -> Array:
 # Whether doing this to that person is possible and sensible right now.
 func can(n: Dictionary,verb: String,other: Dictionary) -> bool:
 	if sim.mind.allowed(sim.context(n)).size()==1: return false # Exhaustion, night or urgent hunger.
-	return near(n,other) and suits(n,verb,other,current_goal(n))
+	return (near(n,other) or verb=="arrest") and suits(n,verb,other,current_goal(n))
 
 func near(n: Dictionary,other: Dictionary) -> bool:
 	return other.alive and other.id!=n.id and other.village==n.village and n.pos.distance_to(other.pos)<=260.0
 
 func suits(n: Dictionary,verb: String,other: Dictionary,goal: Dictionary) -> bool:
+	if verb in ["rob","arrest"]: return sim.justice.suits(n,verb,other,goal)
 	match verb:
 		"ask": return goal.kind=="survive" and other.food>=2 and not refused_today(n,other.id)
 		# Nobody steals while they have food or coins to buy it.
@@ -346,6 +375,7 @@ func suits(n: Dictionary,verb: String,other: Dictionary,goal: Dictionary) -> boo
 	return false
 
 func people(n: Dictionary,goal: Dictionary,hungry: bool,add: Callable) -> void:
+	sim.justice.options(n,goal,add)
 	var donor: Dictionary={}
 	var mark: Dictionary={}
 	var needy: Dictionary={}
@@ -444,6 +474,8 @@ func act(n: Dictionary,verb: String,other: Dictionary) -> void:
 			sim.record("Food went missing from %s in %s." % [other.name,Realm.VILLAGES[n.village].name])
 			sim.note("%s stole food from %s" % [n.name,other.name])
 		"confront": confront(n,other)
+		"rob": sim.justice.rob(n,other)
+		"arrest": sim.justice.arrest(n,other)
 
 func confront(n: Dictionary,other: Dictionary) -> void:
 	var fact: Dictionary={}
@@ -548,7 +580,7 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 	# Someone mentioned by name brings back what they did, even if the details are long forgotten.
 	for key in n.ties:
 		if not mentioned.containsn(name_of(int(key)).trim_prefix("the ")): continue
-		for kind in ["theft","gift","tool","trade"]:
+		for kind in ["robbery","theft","gift","tool","trade"]:
 			if tie(n,int(key),kind)>0 and not ranked.any(func(fact): return fact.actor==int(key) and fact.kind==kind and fact.victim==n.id):
 				facts.append(history(n,int(key),kind))
 	for fact in ranked:
@@ -562,7 +594,7 @@ func inner_state(n: Dictionary,mentioned: String="") -> Dictionary:
 		else: facts.append(recalled(n,fact))
 	# With room to spare, the oldest kindnesses and wrongs still count.
 	for key in n.ties:
-		for kind in ["theft","gift","tool"]:
+		for kind in ["robbery","theft","gift","tool"]:
 			if facts.size()<3 and tie(n,int(key),kind)>0 and not n.facts.any(func(fact): return fact.actor==int(key) and fact.kind==kind and fact.victim==n.id) and not facts.has(history(n,int(key),kind)): facts.append(history(n,int(key),kind))
 	facts=facts.slice(0,3)
 	var goal:=current_goal(n)
@@ -597,6 +629,7 @@ static func migrate(n: Dictionary,deeds: int) -> void:
 	# Earlier versions did not keep these, so anything up to now may already have been counted.
 	if not n.has("past_deed"): n.past_deed=deeds
 	if not n.has("met_day"): n.met_day=0
+	if not n.has("held"): n.held=0 # Before v0.9.
 	for key in ["wheat","flour"]:
 		if not n.has(key): n[key]=0
 	if n.get("role")=="merchant": n.role="baker" # Before v0.8.
@@ -640,8 +673,12 @@ static func restore_thefts(data,rows: Array,deeds: int):
 		if not str(key).is_valid_int() or int(key)<1 or int(key)>deeds or not row is Dictionary or not row.get("returned") is bool: return null
 		for field in ["thief","victim","day"]:
 			if not number(row.get(field)): return null
-		if int(row.thief)<TRAVELER or int(row.thief)>=rows.size() or int(row.victim)<0 or int(row.victim)>=rows.size(): return null
+		if int(row.thief)<TRAVELER or int(row.thief)>=rows.size() or int(row.victim)<TRAVELER or int(row.victim)>=rows.size(): return null
+		for field in ["food","gold"]:
+			if row.has(field) and (not number(row[field]) or row[field]<0): return null
 		result[str(key)]={"thief":int(row.thief),"victim":int(row.victim),"day":int(row.day),"returned":row.returned}
+		for field in ["food","gold"]:
+			if row.has(field): result[str(key)][field]=int(row[field])
 	return result
 
 static func valid(n: Dictionary,count: int,deeds: int) -> bool:
@@ -660,7 +697,7 @@ static func valid(n: Dictionary,count: int,deeds: int) -> bool:
 		for key in ["deed","actor","victim","source","hops","certainty","day"]:
 			if not number(fact.get(key)): return false
 			if key!="certainty": fact[key]=int(fact[key])
-		if fact.actor<UNKNOWN or fact.actor>=count or fact.victim<0 or fact.victim>=count or fact.source<0 or fact.source>=count or fact.deed>deeds: return false
+		if fact.actor<UNKNOWN or fact.actor>=count or fact.victim<(TRAVELER if fact.kind=="robbery" else 0) or fact.victim>=count or fact.source<0 or fact.source>=count or fact.deed>deeds: return false
 		for i in fact.told.size():
 			if not number(fact.told[i]): return false
 			fact.told[i]=int(fact.told[i])
@@ -670,4 +707,4 @@ static func valid(n: Dictionary,count: int,deeds: int) -> bool:
 		if not number(n.goal.get(key)): return false
 		n.goal[key]=int(n.goal[key])
 	if n.goal.kind=="befriend": return n.goal.who>=0 and n.goal.who<count
-	return n.goal.kind!="explore" or (n.goal.who>=0 and n.goal.who<Realm.VILLAGES.size())
+	return not n.goal.kind in ["explore","patrol","raid"] or (n.goal.who>=0 and n.goal.who<Realm.VILLAGES.size())

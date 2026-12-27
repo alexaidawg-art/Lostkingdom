@@ -70,6 +70,8 @@ var buy_food_button: Button
 var buy_draught_button: Button
 var market_buttons: Dictionary={} # Other market deals, by kind.
 var deal_buttons: Dictionary={} # Dealings with the selected villager, by name.
+var demand_buttons: Dictionary={} # Answers to a robber or a guard.
+var blows: Dictionary={} # Seconds until each attacking bandit can strike again, by id.
 var steal_armed:=-1 # Stealing takes two taps, so nobody does it by accident.
 var health_bar: ProgressBar
 var touch_vector:=Vector2.ZERO
@@ -84,7 +86,8 @@ var save_blocked:=false
 var load_notice:=""
 
 func _ready() -> void:
-	debug_no_save=OS.get_cmdline_user_args().has("--test")
+	# A test script replaces the scene tree, so it never touches a real save, even without --test.
+	debug_no_save=OS.get_cmdline_user_args().has("--test") or get_tree().get_script()!=null
 	rng.seed=56214
 	terrain=Terrain.new()
 	add_child(terrain)
@@ -149,7 +152,10 @@ func _physics_process(delta: float) -> void:
 		update_enemies(delta)
 		sim.place_traveler(player)
 		sim.advance(delta,enemies,terrain)
-		if sim.accuser>=0:
+		update_bandits(delta)
+		if not sim.justice.demand.is_empty() and in_combat(): sim.justice.demand={} # Not in the middle of a fight.
+		if not sim.justice.demand.is_empty(): show_demand()
+		elif sim.accuser>=0:
 			var who: Dictionary=sim.npcs[sim.accuser]
 			sim.accuser=-1
 			flash(who.name+" accuses you of stealing food!"+(" Talk to them to give it back." if not sim.society.owed_by_traveler(who).is_empty() else ""))
@@ -230,19 +236,69 @@ func update_enemies(delta: float) -> void:
 		else:
 			e.pos=e.pos.move_toward(e.home,delta*45)
 
+# Bandits the Traveler refused. The simulation moves them; the blows land here.
+func update_bandits(delta: float) -> void:
+	for id in sim.justice.hostile.keys():
+		if not sim.npcs[id].alive or sim.npcs[id].held>0:
+			sim.justice.hostile.erase(id)
+			blows.erase(id)
+			continue
+		blows[id]=maxf(0.0,float(blows.get(id,0.6))-delta)
+		if sim.npcs[id].pos.distance_to(player)<30 and blows[id]<=0:
+			blows[id]=1.3
+			damage(7,id)
+
+func show_demand() -> void:
+	var asker: Dictionary=sim.npcs[sim.justice.demand.who]
+	if sim.justice.demand.kind=="rob":
+		open_panel("demand",asker.name+" blocks your way","“Your food or your coins, Traveler!”\n\nYou carry %d food and %d gold. Giving in costs one ration, if you have two, and up to 3 gold. If you refuse, be ready to fight." % [provisions,gold])
+		demand_buttons.yes.text="Give in"
+		demand_buttons.yes.disabled=false
+		demand_buttons.no.text="Refuse"
+	else:
+		var due: int=sim.justice.fine(asker)
+		open_panel("demand",asker.name+" stops you","“Halt, Traveler. You are accused of theft.”\n\nThe fine is %d gold, and it clears your name with the people involved who are here. You have %d gold. If you refuse, %s will not forget it." % [due,gold,asker.name])
+		demand_buttons.yes.text="Pay %d gold" % due
+		demand_buttons.yes.disabled=gold<due
+		demand_buttons.no.text="Refuse"
+	for b in demand_buttons.values(): b.show()
+
+func answer_demand(agree: bool) -> void:
+	if modal!="demand" or sim.justice.demand.is_empty(): return
+	var asked: Dictionary=sim.justice.demand
+	sim.justice.demand={}
+	close_modal()
+	var asker: Dictionary=sim.npcs[asked.who]
+	if asked.kind=="rob":
+		if agree:
+			sim.justice.traveler_gives_in(asked.who)
+			flash(asker.name+" takes what they can carry and runs.")
+		else:
+			sim.justice.traveler_refuses(asked.who)
+			blows[asked.who]=0.6
+			flash(asker.name+" attacks! Defend yourself.")
+	elif agree and sim.justice.traveler_pays(asked.who): flash("You paid the fine.")
+	else:
+		sim.justice.traveler_refuses(asked.who)
+		flash("You refused. "+asker.name+" will ask again tomorrow.")
+
 func in_combat() -> bool:
+	if not sim.justice.hostile.is_empty(): return true
 	for e in enemies:
 		if e.hp>0 and e.pos.distance_to(player)<260 and not (e.boss and relics.size()<3): return true
 	return false
 
-func damage(amount: int) -> void:
+func damage(amount: int,bandit: int=-1) -> void:
 	if hurt_timer>0: return
 	hp=maxi(0,hp-amount)
 	hurt_timer=.55
 	if hp<=0:
 		hp=MAX_HP
 		var lost: int=mini(5,gold)
-		sim.loot(-5)
+		if bandit>=0: sim.justice.traveler_falls_to(bandit)
+		else: sim.loot(-5)
+		for id in sim.justice.hostile.keys(): sim.justice.flee(sim.npcs[id])
+		sim.justice.hostile.clear()
 		player=Realm.SPAWN
 		camera.position=player
 		camera.reset_smoothing()
@@ -272,6 +328,10 @@ func attack() -> void:
 				save_game(false)
 				show_victory()
 			else: flash(e.name+" defeated. +5 gold")
+	for id in sim.justice.hostile.keys():
+		if player.distance_to(sim.npcs[id].pos)>72: continue
+		hit=true
+		if sim.justice.traveler_strikes(id,24): flash(sim.npcs[id].name+" yields and gives back what they took from you.")
 	if not hit and notice_timer<=0: flash("Sword drawn.")
 
 func heal() -> void:
@@ -666,11 +726,15 @@ func open_panel(kind: String,title_text: String,body: String) -> void:
 	give_button.hide()
 	buy_food_button.hide()
 	buy_draught_button.hide()
-	for b in market_buttons.values()+deal_buttons.values(): b.hide()
+	for b in market_buttons.values()+deal_buttons.values()+demand_buttons.values(): b.hide()
 	info_text.size.y=274
 
 func close_modal() -> void:
 	if not info_panel: return
+	# Walking away from a demand is a refusal.
+	if modal=="demand" and not sim.justice.demand.is_empty():
+		answer_demand(false)
+		return
 	modal=""
 	selected_npc=-1
 	info_panel.hide()
@@ -923,7 +987,9 @@ func build_hud() -> void:
 	deal_buttons["tool"]=button(Rect2(195,300,167,45),info_panel,"",deal.bind("tool"),true)
 	deal_buttons["steal"]=button(Rect2(370,300,167,45),info_panel,"",deal.bind("steal"))
 	deal_buttons["back"]=button(Rect2(545,300,167,45),info_panel,"Give back ration",deal.bind("back"),true)
-	for b in market_buttons.values()+deal_buttons.values():
+	demand_buttons["yes"]=button(Rect2(20,352,340,45),info_panel,"",answer_demand.bind(true),true)
+	demand_buttons["no"]=button(Rect2(372,352,340,45),info_panel,"Refuse",answer_demand.bind(false))
+	for b in market_buttons.values()+deal_buttons.values()+demand_buttons.values():
 		b.add_theme_font_size_override("font_size",15)
 		b.hide()
 	give_button.hide()
@@ -984,10 +1050,12 @@ func _draw() -> void:
 	for e in enemies:
 		if e.hp>0: order.append({"pos":e.pos,"kind":"enemy","data":e})
 	order.append({"pos":player,"kind":"player","data":{}})
+	order.append({"pos":Simulation.Justice.CAMP,"kind":"camp","data":{}})
 	order.sort_custom(func(a,b): return a.pos.y<b.pos.y)
 	for item in order:
 		var p: Vector2=item.pos
 		match item.kind:
+			"camp": camp(p)
 			"player":
 				character(p,Color("#83c8ca"),Color("#efddaf"),true,face)
 				if hurt_timer>0: draw_arc(p+Vector2(0,-8),17,0,TAU,24,Color("#e17e70"),2,true)
@@ -999,10 +1067,11 @@ func _draw() -> void:
 					if player.distance_to(p)<95: nameplate(p+Vector2(0,-20),n.name+" · deceased",Color("#d5c7b1"),13)
 					continue
 				character(p,Color(n.color),Color("#d8ba93"),false,Vector2.DOWN)
+				outfit(p,n)
 				# Where villagers stand together, name only the one you would talk to.
 				var important: bool=player.distance_to(p)<95 and (closest<0 or closest==int(n.id) or p.distance_to(sim.npcs[closest].pos)>70)
 				if important:
-					nameplate(p+Vector2(0,-40),n.name+" · "+n.action,Color("#edd9af"),13)
+					nameplate(p+Vector2(0,-40),n.name+" · "+("under arrest" if n.held>0 else n.action),Color("#edd9af"),13)
 				else:
 					draw_circle(p+Vector2(0,-33),3,Color("#dfc485"))
 			"enemy":
@@ -1065,6 +1134,30 @@ func character(p: Vector2,c: Color,skin: Color,hero: bool,dir: Vector2) -> void:
 		draw_line(p+Vector2(10,-11),p+Vector2(10,-11)+dir*22,Color("#dde0d2"),5,true)
 		draw_line(p+Vector2(10,-11)-dir.orthogonal()*5,p+Vector2(10,-11)+dir.orthogonal()*5,Color("#d6ae63"),3,true)
 		draw_arc(p,19,0,TAU,24,Color(.65,.85,.78,.8),1.5,true)
+
+# What tells guards, bandits and prisoners apart from other villagers.
+func outfit(p: Vector2,n: Dictionary) -> void:
+	if n.role=="guard":
+		draw_rect(Rect2(p+Vector2(-10,-37),Vector2(20,8)),Color("#aab6c2"))
+		draw_line(p+Vector2(15,4),p+Vector2(15,-42),Color("#6f5b45"),3)
+		draw_colored_polygon(PackedVector2Array([p+Vector2(11,-41),p+Vector2(19,-41),p+Vector2(15,-52)]),Color("#d5dde4"))
+	elif n.role=="bandit":
+		draw_rect(Rect2(p+Vector2(-9,-36),Vector2(18,8)),Color("#3b2f33"))
+		draw_rect(Rect2(p+Vector2(-8,-25),Vector2(16,5)),Color("#8e3f3f"))
+	if n.held>0:
+		draw_line(p+Vector2(-16,6),p+Vector2(-16,-34),Color("#6f5b45"),5)
+		draw_line(p+Vector2(-16,-14),p+Vector2(10,-14),Color("#d8c39a"),3)
+	if sim.justice.hostile.has(int(n.id)):
+		draw_rect(Rect2(p+Vector2(-15,-48),Vector2(30,4)),Color("#25312e"))
+		draw_rect(Rect2(p+Vector2(-15,-48),Vector2(30.0*n.vitality/100.0,4)),Color("#c56c62"))
+
+func camp(p: Vector2) -> void:
+	for x in [-46,46]:
+		var t:=p+Vector2(x,-16)
+		draw_colored_polygon(PackedVector2Array([t+Vector2(-28,14),t+Vector2(0,-30),t+Vector2(28,14)]),Color("#6d5b47"))
+		draw_colored_polygon(PackedVector2Array([t+Vector2(-8,14),t+Vector2(0,-12),t+Vector2(8,14)]),Color("#2c2723"))
+	draw_circle(p,9,Color("#3a322b"))
+	draw_circle(p+Vector2(0,-3),5+sin(anim*9.0),Color("#e8944a"))
 
 func monster(p: Vector2,e: Dictionary) -> void:
 	var s:=1.45 if e.boss else 1.0

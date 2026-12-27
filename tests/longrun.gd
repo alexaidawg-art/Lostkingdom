@@ -77,7 +77,7 @@ func run() -> void:
 		for i in mini(sim.noted-seen,sim.chronicle.size()):
 			var line: String=sim.chronicle[-1-i]
 			# "told" comes first: gossip quotes the other events.
-			for kind in ["told","asked","gave food","stole","accused","returned","innocent"]:
+			for kind in ["told","robbed","arrested","fought off","fought","bribe","warned","asked","gave food","stole","accused","returned","innocent"]:
 				if line.contains(kind):
 					events[kind]=int(events.get(kind,0))+1
 					break
@@ -97,7 +97,7 @@ func run() -> void:
 		if time-last[id]>MAX_WAIT:
 			fail("%s made no decision for %d s at %s, target %s" % [n.name,int(MAX_WAIT),n.pos,n.target])
 			last[id]=time
-	print("LONGRUN: seed ",option("seed",1),", ",days," days, ",18-dead.size()," alive, ",sim.total_actions," actions, ",sim.llm_actions," from the LLM, longest wait ",snappedf(longest,.1)," s")
+	print("LONGRUN: seed ",option("seed",1),", ",days," days, ",sim.npcs.size()-dead.size()," alive, ",sim.total_actions," actions, ",sim.llm_actions," from the LLM, longest wait ",snappedf(longest,.1)," s")
 	# Nothing may appear or vanish except through the world's own rules.
 	var food: int=start_food+sim.ledger.food_made-sim.ledger.food_eaten-sim.ledger.food_spoiled
 	var gold: int=start_gold+sim.ledger.gold_made
@@ -111,6 +111,7 @@ func run() -> void:
 	var wealth: Dictionary={}
 	for n in sim.npcs: wealth[n.role]=int(wealth.get(n.role,0))+n.gold
 	print("CHAIN: ",sim.ledger," | coins ",wealth)
+	for n in sim.npcs.slice(18): print("NEWCOMER: %s (%s) food %d gold %d energy %d vitality %d goal %s, %s" % [n.name,n.role,n.food,n.gold,n.reserve,n.vitality,n.goal.get("kind",""),"alive" if n.alive else "dead"])
 	print("ACTIONS: ",verbs)
 	print("SOCIAL: ",events," | food ",sim.total("food")," gold ",sim.total("gold"))
 	print("RESULT: ","passed" if problems==0 else "%d problems" % problems)

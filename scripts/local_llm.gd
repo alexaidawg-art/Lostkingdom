@@ -5,7 +5,7 @@ signal failed(reason: String)
 const Simulation := preload("res://scripts/simulation.gd")
 const Realm := preload("res://scripts/realm.gd")
 const URL := "http://127.0.0.1:8080/v1/chat/completions"
-const ACTIONS := ["work","eat","rest","socialize","travel","shelter","trade","ask","steal","give","confront"]
+const ACTIONS := ["work","eat","rest","socialize","travel","shelter","trade","ask","steal","give","confront","rob","arrest"]
 const ACTION_HINTS := {"work":"earn coins","eat":"when hungry and carrying food","rest":"when tired","socialize":"when nothing is urgent","travel":"visit another village","shelter":"hide from danger","trade":"buy food or sell goods"}
 const MODEL := "Qwen_Qwen3-0.6B-Q4_K_M.gguf"
 const MODEL_HASH := "9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14"
@@ -128,7 +128,9 @@ static func describe(s: Dictionary) -> String:
 		"farmer": lines.append("You farm the land and grow wheat. Your village is known for %s." % s.get("home_trade","grain"))
 		"baker": lines.append("You bake bread from flour and sell it at the market.")
 		"wanderer": lines.append("You travel between the villages, milling flour and making tools for a living.")
-	var doing: String={"work":"working","eat":"eating","rest":"resting","socialize":"talking with neighbors","travel":"travelling","shelter":"hiding from danger","trade":"trading at the market","ask":"looking for food","steal":"looking for food","give":"bringing food to someone","confront":"looking for a thief"}.get(s.get("activity",""),"idle")
+		"guard": lines.append("You keep watch over two villages and stop thieves and robbers. The village pays you a little.")
+		"bandit": lines.append("You live in a camp in the woods with other outlaws, and rob people when you have no food or coins.")
+	var doing: String={"work":"working","eat":"eating","rest":"resting","socialize":"talking with neighbors","travel":"travelling","shelter":"hiding from danger","trade":"trading at the market","ask":"looking for food","steal":"looking for food","give":"bringing food to someone","confront":"looking for a thief","rob":"up to no good","arrest":"chasing a criminal"}.get(s.get("activity",""),"idle")
 	if not str(s.get("heading","")).is_empty(): doing+=" to "+str(s.heading)
 	lines.append("You are in %s, %s." % [s.get("location","the village"),doing])
 	# Only what stands out: a small model repeats a full list in every reply.

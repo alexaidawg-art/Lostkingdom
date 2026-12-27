@@ -3,13 +3,14 @@ const Realm = preload("res://scripts/realm.gd")
 const Mind = preload("res://scripts/mind.gd")
 const Speech = preload("res://scripts/speech.gd")
 const Society = preload("res://scripts/society.gd")
+const Justice = preload("res://scripts/justice.gd")
 var speech=Speech.new()
 var speech_terrain
 var mind = Mind.new()
 var npcs: Array[Dictionary] = []
 var markets: Array[Dictionary] = []
 # The player follows the same rules: same pockets, same exchanges, same witnesses. The game moves them.
-var traveler := {"id":-1,"name":"Traveler","role":"traveler","alive":true,"pos":Realm.SPAWN,"village":0,"action":"travel","reserve":100.0,"food":4,"gold":12,"goods":0,"wheat":0,"flour":0}
+var traveler := {"id":-1,"name":"Traveler","role":"traveler","alive":true,"pos":Realm.SPAWN,"village":0,"action":"travel","reserve":100.0,"food":4,"gold":12,"goods":0,"wheat":0,"flour":0,"held":0}
 var traveler_works_at := 0 # The turn from which the Traveler can work again. Nobody works faster than a villager.
 var accuser := -1 # The last villager to accuse the Traveler, until the game has shown it.
 var journal: Array[String] = []
@@ -24,12 +25,14 @@ var llm_proposals: Dictionary = {}
 var llm_actions := 0
 var blight_village := -1
 var society=Society.new(self)
+var justice=Justice.new(self)
 var deeds := 0 # Numbers each remembered event.
 # What really happened in recent thefts, by deed number, since beliefs can be wrong or forgotten.
 # Only confront() reads it; it never reaches a prompt or another villager.
 var thefts: Dictionary = {}
 # Errands to another person, by NPC id. Not saved; the villager simply decides again.
 var intents: Dictionary = {}
+var scares: Dictionary={} # Until which turn those who fled a monster stay off the road. Not saved.
 # Every ration and coin that enters or leaves the world, so tests can check that none appear from nowhere.
 var ledger := {"food_made":0,"food_eaten":0,"food_spoiled":0,"gold_made":0,"wheat_made":0,"wheat_used":0,"flour_made":0,"flour_used":0}
 # Recent social events in plain words, for tests and debugging. Villagers never read it.
@@ -40,7 +43,9 @@ var detours: Dictionary = {}
 const HARVEST:=3
 const TOOL_WEAR:=0.4
 # The chance that someone short of food, with nothing to sell, finds a wild meal. Wanderers know the land.
-const FORAGE:={"baker":0.4,"wanderer":0.5}
+const FORAGE:={"baker":0.4,"wanderer":0.5,"guard":0.3,"bandit":0.4}
+const SCARE:=8 # Turns of their own before someone who fled tries the road again.
+const TURN:=0.65 # Seconds between two villagers' turns. The newcomers act in between, so villagers keep their pace.
 # From field to table: one wheat makes one flour, and one flour two loaves with a good tool,
 # or one without. A loaf is a ration.
 const LOAVES:=2
@@ -60,7 +65,8 @@ func _init() -> void:
 		for j in 3:
 			var p: Vector2=Realm.VILLAGES[i].pos+Vector2.from_angle(j*TAU/3)*45
 			var id := i*3+j
-			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"wheat":0,"flour":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"past":[],"past_deed":0,"met_day":0,"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0})
+			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"wheat":0,"flour":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"past":[],"past_deed":0,"met_day":0,"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0,"held":0})
+	for i in Justice.NEWCOMERS.size(): npcs.append(Justice.newcomer(Justice.FIRST+i))
 	record("The six settlements wake beneath Aurel Crown.")
 
 func record(line: String) -> void:
@@ -227,7 +233,7 @@ func can_sell(n: Dictionary) -> bool:
 # Material this villager would buy to work with. Bakers grind their own wheat when nobody sells flour.
 func supply(n: Dictionary) -> String:
 	var market: Dictionary=markets[int(n.village)]
-	if n.role=="farmer" or n.wheat+n.flour>0: return ""
+	if not n.role in ["baker","wanderer"] or n.wheat+n.flour>0: return ""
 	if n.role=="baker":
 		if n.food>=9 or market.food>=30: return ""
 		if market.flour>0: return "flour" if n.gold>=PRICE.flour else ""
@@ -239,7 +245,10 @@ func job(n: Dictionary) -> String:
 	if n.food==0 and n.reserve<Society.STARVING and n.wheat+n.flour>0 and not (n.role=="baker" and n.flour>0): return "cook"
 	if n.role=="baker" and n.flour>0: return "bake"
 	if n.wheat>0: return "mill"
-	return "forage" if must_forage(n) else "craft"
+	if must_forage(n): return "forage"
+	if n.role=="bandit": return "forage" if n.food<2 else "lurk" # The woods feed them, badly.
+	if n.role=="guard": return "forage" if n.food==0 and markets[int(n.village)].food<4 else "patrol"
+	return "craft"
 
 # Foraging is a last resort for the hungry with nothing to sell, not a living.
 func must_forage(n: Dictionary) -> bool:
@@ -253,7 +262,10 @@ func can_buy_tool(n: Dictionary) -> bool:
 func context(n: Dictionary, danger: bool=false) -> Array:
 	var market: Dictionary=markets[int(n.village)]
 	var critical: bool=float(n.reserve)<15.0
-	return [float(n.hunger)>.57,float(n.fatigue)>.68 and not critical,(hour<6.0 or hour>=21.0) and not critical,danger,int(n.food)>0,can_sell(n) or can_buy_tool(n) or supply(n)!="",int(n.gold)>=food_price(int(n.village)) and market.food>0,n.social,n.explore,n.home!=n.village]
+	var bedtime: float=23.0 if n.role in ["guard","bandit"] else 21.0
+	# The camp has no market; a bandit has to walk into a village to buy anything.
+	var shop: bool=n.role!="bandit" or justice.in_village(n,int(n.village))
+	return [float(n.hunger)>.57,float(n.fatigue)>.68 and not critical,(hour<6.0 or hour>=bedtime) and not critical,danger,int(n.food)>0,shop and (can_sell(n) or can_buy_tool(n) or supply(n)!=""),shop and int(n.gold)>=food_price(int(n.village)) and market.food>0,n.social,n.explore,n.home!=n.village]
 
 func advance(delta: float, enemies: Array, terrain) -> void:
 	speech_terrain=terrain
@@ -277,25 +289,39 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 			markets[blight_village].wheat=0
 			record("Crop blight emptied the market at "+Realm.VILLAGES[blight_village].name+".")
 	for n in npcs:
-		if not n.alive: continue
-		if intents.has(int(n.id)): pursue(n)
+		if not n.alive or n.held>0: continue
+		if intents.has(int(n.id)):
+			pursue(n)
+			if n.action=="arrest": justice.catch_up(n)
+		elif justice.hostile.has(int(n.id)): n.target=beside(n,traveler)
 		var p: Vector2 = n.pos
 		var target: Vector2 = n.target
 		if p.distance_to(target)>3:
-			n.pos=walk(n,delta*65.0,terrain)
+			n.pos=walk(n,delta*(85.0 if n.action=="arrest" else (75.0 if justice.hostile.has(int(n.id)) else 65.0)),terrain)
 		else:
 			n.village=Realm.nearest_village(p)
 	clock+=delta
-	if clock<0.65: return
-	clock-=0.65
+	var step: float=TURN/2 if npcs.size()>Justice.FIRST and (cursor>=Justice.FIRST or cursor%3==0) else TURN
+	if clock<step: return
+	clock-=step
 	turn+=1
 	# One decision per tick, staggered across all villagers.
 	var n := npcs[cursor]
-	cursor=(cursor+1)%npcs.size()
+	# After every third villager comes one newcomer.
+	if cursor>=Justice.FIRST: cursor=(cursor-Justice.FIRST+1)*3%Justice.FIRST
+	elif cursor%3==2: cursor=Justice.FIRST+cursor/3
+	else: cursor+=1
 	if not n.alive: return
 	metabolize(n)
 	if not n.alive: return
+	if n.held>0:
+		justice.hold(n)
+		return
 	n.fatigue=clampf(n.fatigue+.043,0,1)
+	if justice.hostile.has(int(n.id)):
+		if turn<justice.hostile[int(n.id)]: return
+		justice.hostile.erase(int(n.id))
+		justice.flee(n)
 	var danger := false
 	for e in enemies:
 		if e.hp>0 and n.pos.distance_to(e.pos)<145:
@@ -343,7 +369,7 @@ func errand(n: Dictionary) -> bool:
 # Someone looking for a neighbor walks to where they are now, not where they were.
 func pursue(n: Dictionary) -> void:
 	var other:=person(intents[int(n.id)].who)
-	if other.alive and other.village==n.village and n.target.distance_to(other.pos)>Society.REACH: n.target=beside(n,other)
+	if other.alive and (other.village==n.village or intents[int(n.id)].verb=="arrest") and n.target.distance_to(other.pos)>Society.REACH: n.target=beside(n,other)
 
 func beside(n: Dictionary,other: Dictionary) -> Vector2:
 	return other.pos+(n.pos-other.pos).normalized()*18
@@ -387,6 +413,7 @@ func metabolize(n: Dictionary) -> void:
 			n.alive=false
 			llm_proposals.erase(int(n.id))
 			intents.erase(int(n.id))
+			justice.forget(int(n.id))
 			n.action="deceased"
 			n.target=n.pos
 			remember(n,"Succumbed to starvation.")
@@ -450,7 +477,8 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 	total_actions+=1
 	match a:
 		"shelter":
-			n.target=Realm.VILLAGES[n.home].pos
+			n.target=Justice.CAMP if n.role=="bandit" else Realm.VILLAGES[n.home].pos
+			scares[int(n.id)]=turn+SCARE*npcs.size()
 			remember(n,"Fled a dangerous creature.")
 		"work":
 			n.target=center+Vector2(48,48)
@@ -461,6 +489,8 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 					if rng.randf()<FORAGE[n.role]:
 						n.food+=1
 						ledger.food_made+=1
+				elif task=="patrol": justice.patrol(n)
+				elif task=="lurk": pass
 				elif task=="craft": n.goods=mini(n.goods+1,GOODS_CARRIED)
 				else: process(n,task)
 			elif village!=blight_village:
@@ -478,14 +508,10 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 				ledger.wheat_made+=kept+sold
 				ledger.wheat_used+=kept
 		"eat":
-			if n.food<=0: return false
-			n.food-=1
-			ledger.food_eaten+=1
-			n.reserve=minf(100,float(n.reserve)+47.0)
-			n.hunger=1.0-n.reserve/100.0
-			n.vitality=minf(100,float(n.vitality)+8.0)
+			if not eat(n): return false
 		"rest":
 			n.target=center+Vector2(-40,30)
+			if n.role=="bandit": n.target=Justice.CAMP if n.pos.distance_to(Justice.CAMP)<600 else n.pos
 			n.fatigue=maxf(0,n.fatigue-.78)
 		"trade":
 			n.target=center+Vector2(28,-25)
@@ -545,10 +571,20 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 			if n.reserve<25 and n.food==0:
 				var refuge:=food_refuge(n)
 				if refuge>=0: next=refuge
-			n.target=Realm.VILLAGES[next].pos+Vector2(0,45)
-			remember(n,"Set out toward "+Realm.VILLAGES[next].name+".")
+			var bound: Vector2=justice.destination(n) if n.role in ["guard","bandit"] else Vector2.INF
+			n.target=bound if bound!=Vector2.INF else Realm.VILLAGES[next].pos+Vector2(0,45)
+			remember(n,"Set out toward "+("the camp" if bound==Justice.CAMP else str(Realm.VILLAGES[Realm.nearest_village(n.target)].name))+".")
 	if previous!=a:
 		record(n.name+" chose "+a+" in "+Realm.VILLAGES[village].name+".")
+	return true
+
+func eat(n: Dictionary) -> bool:
+	if n.food<=0: return false
+	n.food-=1
+	ledger.food_eaten+=1
+	n.reserve=minf(100,float(n.reserve)+47.0)
+	n.hunger=1.0-n.reserve/100.0
+	n.vitality=minf(100,float(n.vitality)+8.0)
 	return true
 
 func buy_ration(n: Dictionary) -> void:
@@ -589,7 +625,7 @@ static func is_number(value) -> bool:
 
 # Validates everything before changing any state, so a rejected save leaves the world intact.
 func restore(data: Dictionary) -> bool:
-	if not data.has("npcs") or not data.npcs is Array or data.npcs.size()!=npcs.size(): return false
+	if not data.has("npcs") or not data.npcs is Array or not data.npcs.size() in [Justice.FIRST,npcs.size()]: return false
 	if not data.has("markets") or not data.markets is Array or data.markets.size()!=markets.size(): return false
 	var rows: Array[Dictionary]=[]
 	for raw in data.npcs:
@@ -618,7 +654,10 @@ func restore(data: Dictionary) -> bool:
 		n.target=Vector2(float(raw.target[0]),float(raw.target[1]))
 		if n.id!=rows.size() or n.wheat<0 or n.flour<0: return false
 		if n.home<0 or n.home>=markets.size() or n.village<0 or n.village>=markets.size(): return false
+		n.held=clampi(n.held,0,int(data.get("turn",0))+Justice.SENTENCE*npcs.size()) if is_number(data.get("turn",0)) else 0
 		rows.append(n)
+	# Before v0.9 there were no guards or bandits. They arrive now, as in a new world.
+	while rows.size()<npcs.size(): rows.append(Justice.newcomer(rows.size()))
 	var new_markets: Array[Dictionary]=[]
 	for m in data.markets:
 		if not m is Dictionary or not m.has_all(["food","goods","gold"]): return false
@@ -639,6 +678,8 @@ func restore(data: Dictionary) -> bool:
 	markets=new_markets
 	detours.clear()
 	intents.clear()
+	justice.reset()
+	scares.clear()
 	llm_proposals.clear()
 	speech.clear()
 	journal.clear()
