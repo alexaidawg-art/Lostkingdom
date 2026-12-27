@@ -227,6 +227,7 @@ func traveler() -> void:
 	check(Society.feel(bandit,-1,"fear")>=5.0,"and remembers the beating")
 	sim.justice.hostile[21]=sim.turn+50
 	check(sim.justice.traveler_falls_to(21)==5 and bandit.gold==5 and coins(sim)==before,"a Traveler who falls loses coins to the bandit, not to nowhere")
+	falling()
 	# A theft by the Traveler.
 	sim=scene([18,0,-1])
 	var guard: Dictionary=sim.npcs[18]
@@ -241,6 +242,31 @@ func traveler() -> void:
 	before=coins(sim)
 	check(sim.justice.traveler_pays(18) and coins(sim)==before and sim.traveler.gold==7 and sim.justice.charges(guard,-1).is_empty(),"which settles the matter, with no coin lost")
 	check(not sim.justice.traveler_pays(18),"and cannot be paid twice")
+
+# Coins lost in a fight are a robbery like any other.
+func falling() -> void:
+	var sim=scene([21,18,-1])
+	var bandit: Dictionary=sim.npcs[21]
+	var guard: Dictionary=sim.npcs[18]
+	guard.action="work" # Awake.
+	bandit.merge({"food":0,"gold":0,"goal":RAID.duplicate()},true)
+	sim.traveler.merge({"food":3,"gold":10},true)
+	var before:=coins(sim)
+	var deeds: int=sim.deeds
+	sim.justice.traveler_refuses(21)
+	sim.justice.traveler_falls_to(21)
+	var row: Dictionary=sim.thefts.get(str(sim.deeds),{})
+	check(sim.deeds==deeds+1 and row.get("victim")==-1 and row.get("gold")==5 and row.get("food")==0,"coins taken from a fallen Traveler are recorded as a robbery")
+	check(sim.justice.wanted(guard)==21,"a guard who saw it goes after the bandit")
+	bandit.vitality=20.0
+	sim.justice.traveler_strikes(21,24)
+	check(sim.traveler.gold==10 and sim.traveler.food==3 and coins(sim)==before,"beating the bandit later returns exactly those coins")
+	bandit.gold+=5
+	sim.justice.traveler_strikes(21,24)
+	check(sim.traveler.gold==10,"but only once")
+	sim.traveler.gold=0
+	deeds=sim.deeds
+	check(sim.justice.traveler_falls_to(21)==0 and sim.deeds==deeds,"a penniless Traveler is not robbed of anything")
 
 func saves() -> void:
 	var sim=scene([21,0])
@@ -296,3 +322,23 @@ func panel() -> void:
 		game.sword_timer=0.0
 		game.attack()
 	check(not sim.justice.hostile.has(21) and sim.traveler.gold==10,"and the player can beat them and get the coins back")
+	# A bandit who starves in the middle of a fight.
+	bandit.merge({"food":0,"reserve":0.0,"vitality":10.0,"pos":game.player+Vector2(20,0)},true)
+	sim.intents.clear()
+	sim.justice.hostile[21]=sim.turn+500
+	sim.justice.demand={"who":21,"kind":"rob"}
+	sim.cursor=21
+	sim.clock=0.0
+	sim.advance(0.65,[],game.terrain)
+	health=game.hp
+	game.hurt_timer=0.0
+	game.update_bandits(1.5)
+	check(not bandit.alive and game.hp==health,"a bandit who dies in a fight lands no more blows")
+	check(not sim.justice.hostile.has(21) and sim.justice.demand.is_empty() and not game.in_combat(),"and the fight is over")
+	for state in [{"alive":false,"held":0},{"alive":true,"held":99999}]:
+		bandit.merge(state,true)
+		sim.justice.hostile[21]=sim.turn+500
+		game.blows[21]=0.0
+		game.hurt_timer=0.0
+		game.update_bandits(1.5)
+		check(game.hp==health and not game.in_combat() and not game.blows.has(21),"nor does anyone "+("held" if bandit.alive else "dead"))

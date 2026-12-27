@@ -86,7 +86,8 @@ var save_blocked:=false
 var load_notice:=""
 
 func _ready() -> void:
-	debug_no_save=OS.get_cmdline_user_args().has("--test")
+	# A test script replaces the scene tree, so it never touches a real save, even without --test.
+	debug_no_save=OS.get_cmdline_user_args().has("--test") or get_tree().get_script()!=null
 	rng.seed=56214
 	terrain=Terrain.new()
 	add_child(terrain)
@@ -238,6 +239,10 @@ func update_enemies(delta: float) -> void:
 # Bandits the Traveler refused. The simulation moves them; the blows land here.
 func update_bandits(delta: float) -> void:
 	for id in sim.justice.hostile.keys():
+		if not sim.npcs[id].alive or sim.npcs[id].held>0:
+			sim.justice.hostile.erase(id)
+			blows.erase(id)
+			continue
 		blows[id]=maxf(0.0,float(blows.get(id,0.6))-delta)
 		if sim.npcs[id].pos.distance_to(player)<30 and blows[id]<=0:
 			blows[id]=1.3

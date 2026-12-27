@@ -32,6 +32,11 @@ var hostile: Dictionary = {} # Bandits fighting the Traveler, and the turn at wh
 func _init(simulation) -> void:
 	owner=weakref(simulation)
 
+# Someone died: whatever they were fighting for or demanding ends with them.
+func forget(id: int) -> void:
+	hostile.erase(id)
+	if demand.get("who",Society.UNKNOWN)==id: demand={}
+
 static func newcomer(id: int) -> Dictionary:
 	var who: Dictionary=NEWCOMERS[id-FIRST]
 	var bandit: bool=who.role=="bandit"
@@ -101,6 +106,8 @@ func destination(n: Dictionary) -> Vector2:
 	return Realm.VILLAGES[int(n.goal.who)].pos+Vector2(0,45) if n.goal.get("kind","") in ["patrol","raid"] else Vector2.INF
 
 # --- Crimes a guard knows of, saw or was told about, and that nobody has answered for.
+# Suspicion comes from the guard's own beliefs. Whether a crime has been put right is bookkeeping shared by
+# the whole world (`thefts`), so nobody is punished twice for the same deed by guards who have not met.
 func charges(guard: Dictionary,who: int) -> Array:
 	return guard.facts.filter(func(fact): return CRIMES.has(fact.kind) and fact.actor==who and fact.actor!=guard.id and fact.certainty>=0.5 and not fact.settled and sim.day-fact.day<=Society.GRIEVANCE_DAYS and not sim.thefts.get(str(fact.deed),{}).get("returned",false))
 
@@ -356,7 +363,10 @@ func traveler_strikes(id: int,amount: float) -> bool:
 func traveler_falls_to(id: int) -> int:
 	var n: Dictionary=sim.npcs[id]
 	var lost: int=mini(5,int(sim.traveler.gold))
-	Society.transfer(sim.traveler,n,"gold",lost)
+	if lost>0:
+		Society.transfer(sim.traveler,n,"gold",lost)
+		sim.society.witness("robbery",id,Society.TRAVELER)
+		sim.thefts[str(sim.deeds)].merge({"food":0,"gold":lost},true)
 	sim.record("%s robbed the fallen traveler." % n.name)
 	hostile.erase(id)
 	flee(n)

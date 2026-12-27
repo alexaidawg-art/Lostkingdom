@@ -413,6 +413,7 @@ func metabolize(n: Dictionary) -> void:
 			n.alive=false
 			llm_proposals.erase(int(n.id))
 			intents.erase(int(n.id))
+			justice.forget(int(n.id))
 			n.action="deceased"
 			n.target=n.pos
 			remember(n,"Succumbed to starvation.")
