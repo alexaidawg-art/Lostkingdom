@@ -4,6 +4,7 @@ const Mind = preload("res://scripts/mind.gd")
 const Speech = preload("res://scripts/speech.gd")
 const Society = preload("res://scripts/society.gd")
 const Justice = preload("res://scripts/justice.gd")
+const Family = preload("res://scripts/family.gd")
 var speech=Speech.new()
 var speech_terrain
 var mind = Mind.new()
@@ -26,6 +27,8 @@ var llm_actions := 0
 var blight_village := -1
 var society=Society.new(self)
 var justice=Justice.new(self)
+var family=Family.new(self)
+var seats: Array[int]=[] # Who acts at each point of a round: an id, or -1 for an empty seat.
 var deeds := 0 # Numbers each remembered event.
 # What really happened in recent thefts, by deed number, since beliefs can be wrong or forgotten.
 # Only confront() reads it; it never reaches a prompt or another villager.
@@ -43,9 +46,10 @@ var detours: Dictionary = {}
 const HARVEST:=3
 const TOOL_WEAR:=0.4
 # The chance that someone short of food, with nothing to sell, finds a wild meal. Wanderers know the land.
-const FORAGE:={"baker":0.4,"wanderer":0.5,"guard":0.3,"bandit":0.4}
+const FORAGE:={"baker":0.4,"wanderer":0.5,"guard":0.3,"bandit":0.4,"child":0.35}
 const SCARE:=8 # Turns of their own before someone who fled tries the road again.
-const TURN:=0.65 # Seconds between two villagers' turns. The newcomers act in between, so villagers keep their pace.
+const TURN:=0.65 # Seconds between the first eighteen seats. All others act in between, so villagers keep their pace.
+const ROUND:=Family.SEATS # Turns in which everyone acts once: 11.7 seconds.
 # From field to table: one wheat makes one flour, and one flour two loaves with a good tool,
 # or one without. A loaf is a ration.
 const LOAVES:=2
@@ -67,6 +71,8 @@ func _init() -> void:
 			var id := i*3+j
 			npcs.append({"id":id,"name":NAMES[id],"role":ROLES[j],"home":i,"village":i,"pos":p,"target":p,"hunger":0.2,"reserve":rng.randf_range(65,95),"vitality":100.0,"alive":true,"fatigue":rng.randf_range(.0,.4),"gold":5+j,"food":2,"goods":0,"wheat":0,"flour":0,"affinity":0,"social":j==1,"explore":j==2,"action":"rest","memory":[],"relations":{},"bonds":{},"facts":[],"ties":{},"past":[],"past_deed":0,"met_day":0,"goal":{},"color":COLORS[id%COLORS.size()],"timer":0.0,"held":0})
 	for i in Justice.NEWCOMERS.size(): npcs.append(Justice.newcomer(Justice.FIRST+i))
+	for n in npcs: Family.migrate(n,day)
+	seats=Family.seating(npcs,null)
 	record("The six settlements wake beneath Aurel Crown.")
 
 func record(line: String) -> void:
@@ -129,7 +135,7 @@ func deal_price(kind: String) -> int:
 # The Traveler can mill and bake too, one step per villager's turn.
 func traveler_work(job: String) -> bool:
 	if turn<traveler_works_at or not process(traveler,job): return false
-	traveler_works_at=turn+npcs.size()
+	traveler_works_at=turn+ROUND
 	return true
 
 # One step of the chain, for anyone: the material is used up, never conjured.
@@ -173,7 +179,8 @@ func remember(n: Dictionary, event: String) -> void:
 
 # 0 routine, 1 things heard or experienced, 2 what the player did for this villager.
 static func importance(event: String) -> int:
-	if event.begins_with("The traveler gave"): return 2
+	for lasting in ["The traveler gave","Lost my ","Married ","Our child "]:
+		if event.begins_with(lasting): return 2
 	for routine in ["Spoke near ","Set out toward ","Met the traveler."]:
 		if event.begins_with(routine): return 0
 	return 1
@@ -288,6 +295,7 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 			ledger.wheat_used+=int(markets[blight_village].wheat)
 			markets[blight_village].wheat=0
 			record("Crop blight emptied the market at "+Realm.VILLAGES[blight_village].name+".")
+		family.new_day()
 	for n in npcs:
 		if not n.alive or n.held>0: continue
 		if intents.has(int(n.id)):
@@ -297,20 +305,26 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 		var p: Vector2 = n.pos
 		var target: Vector2 = n.target
 		if p.distance_to(target)>3:
-			n.pos=walk(n,delta*(85.0 if n.action=="arrest" else (75.0 if justice.hostile.has(int(n.id)) else 65.0)),terrain)
+			n.pos=walk(n,delta*family.pace(n)*(85.0 if n.action=="arrest" else (75.0 if justice.hostile.has(int(n.id)) else 65.0)),terrain)
 		else:
 			n.village=Realm.nearest_village(p)
 	clock+=delta
-	var step: float=TURN/2 if npcs.size()>Justice.FIRST and (cursor>=Justice.FIRST or cursor%3==0) else TURN
-	if clock<step: return
-	clock-=step
+	while clock>=TURN/2:
+		clock-=TURN/2
+		take_turn(enemies)
+
+# Every other turn belongs to one of the first eighteen seats; the rest take the turns in between.
+static func next_seat(seat: int) -> int:
+	if seat<Justice.FIRST: return seat+Justice.FIRST
+	return (seat-Justice.FIRST+1)%Justice.FIRST
+
+func take_turn(enemies: Array) -> void:
 	turn+=1
+	var who:=seats[cursor]
+	cursor=next_seat(cursor)
+	if who<0: return
 	# One decision per tick, staggered across all villagers.
-	var n := npcs[cursor]
-	# After every third villager comes one newcomer.
-	if cursor>=Justice.FIRST: cursor=(cursor-Justice.FIRST+1)*3%Justice.FIRST
-	elif cursor%3==2: cursor=Justice.FIRST+cursor/3
-	else: cursor+=1
+	var n := npcs[who]
 	if not n.alive: return
 	metabolize(n)
 	if not n.alive: return
@@ -327,6 +341,9 @@ func advance(delta: float, enemies: Array, terrain) -> void:
 		if e.hp>0 and n.pos.distance_to(e.pos)<145:
 			danger=true
 			break
+	if Family.is_child(n):
+		family.raise(n,danger)
+		return
 	var gap: float=n.pos.distance_to(n.target)
 	# n.timer holds the gap at this villager's previous turn. No progress since then means
 	# the target is unreachable: abandon it, so nobody starves waiting to arrive.
@@ -405,19 +422,14 @@ func metabolize(n: Dictionary) -> void:
 	var burn:=2.2
 	if n.action in ["work","travel","shelter"]: burn+=2.0
 	elif n.action=="rest": burn-=0.8
+	if Family.is_child(n): burn*=0.7
 	n.reserve=maxf(0,float(n.reserve)-burn)
 	n.hunger=clampf(1.0-n.reserve/100.0,0.0,1.0)
 	if n.reserve<=0:
 		n.vitality=maxf(0,float(n.vitality)-12.0)
 		if n.vitality<=0:
-			n.alive=false
-			llm_proposals.erase(int(n.id))
-			intents.erase(int(n.id))
-			justice.forget(int(n.id))
-			n.action="deceased"
-			n.target=n.pos
 			remember(n,"Succumbed to starvation.")
-			record(n.name+" died of starvation in "+Realm.location_name(n.pos)+".")
+			family.pass_away(n,"hunger")
 	elif n.reserve>25:
 		n.vitality=minf(100,float(n.vitality)+2.0)
 
@@ -449,10 +461,10 @@ func decide(n: Dictionary,danger: bool) -> void:
 # Accepts the LLM's choice only while it is still comparable to the best option, and checks again in
 # decide(). `who` is the person the model was asked about; ANYONE takes whoever the option names now.
 func propose_llm(id: int, action: String, who: int=Society.ANYONE) -> bool:
-	if id<0 or id>=npcs.size() or not npcs[id].alive: return false
+	if id<0 or id>=npcs.size() or not npcs[id].alive or Family.is_child(npcs[id]): return false
 	for option in society.comparable(npcs[id],society.candidates(npcs[id])):
 		if option.verb==action and (who==Society.ANYONE or option.who==who):
-			llm_proposals[id]={"action":action,"who":option.who,"expires":turn+npcs.size()*2}
+			llm_proposals[id]={"action":action,"who":option.who,"expires":turn+ROUND*2}
 			return true
 	return false
 
@@ -478,7 +490,7 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 	match a:
 		"shelter":
 			n.target=Justice.CAMP if n.role=="bandit" else Realm.VILLAGES[n.home].pos
-			scares[int(n.id)]=turn+SCARE*npcs.size()
+			scares[int(n.id)]=turn+SCARE*ROUND
 			remember(n,"Fled a dangerous creature.")
 		"work":
 			n.target=center+Vector2(48,48)
@@ -553,6 +565,8 @@ func apply(n: Dictionary,a: String,danger: bool=false) -> bool:
 				var key:=str(best.id)
 				if speech.hearable(n.pos,best.pos,"talk",speech_terrain):
 					n.relations[key]=mini(20,int(n.relations.get(key,0))+1)
+					# Time spent together counts for both when they might become more than friends.
+					if family.match_for(n,best): best.relations[str(n.id)]=mini(20,int(best.relations.get(str(n.id),0))+1)
 					# Sharing news is an actual local event, not a remote memory write.
 					var news: Dictionary=society.gossip(n)
 					if not news.is_empty():
@@ -607,6 +621,7 @@ func player_visit(n: Dictionary, message: String="") -> String:
 	acquaint(n)
 	remember(n,"Met the traveler"+(": "+message.left(120) if not message.is_empty() else "."))
 	record(n.name+" spoke with the traveler.")
+	if Family.is_child(n): return family.child_line(n)
 	return mind.speak(context(n),n.action)
 
 func serialize() -> Dictionary:
@@ -618,14 +633,15 @@ func serialize() -> Dictionary:
 		# Errands are not saved, and older versions do not know these actions.
 		if Society.VERBS.has(row.action): row.action="socialize"
 		rows.append(row)
-	return {"npcs":rows,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village,"deeds":deeds,"thefts":thefts,"traveler_works_at":traveler_works_at}
+	return {"npcs":rows,"seats":seats,"markets":markets,"journal":journal,"day":day,"hour":hour,"turn":turn,"total_actions":total_actions,"blight_village":blight_village,"deeds":deeds,"thefts":thefts,"traveler_works_at":traveler_works_at}
 
 static func is_number(value) -> bool:
 	return value is int or (value is float and is_finite(value))
 
 # Validates everything before changing any state, so a rejected save leaves the world intact.
 func restore(data: Dictionary) -> bool:
-	if not data.has("npcs") or not data.npcs is Array or not data.npcs.size() in [Justice.FIRST,npcs.size()]: return false
+	if not data.has("npcs") or not data.npcs is Array or (data.npcs.size()!=Justice.FIRST and (data.npcs.size()<Justice.FIRST+6 or data.npcs.size()>Family.MAX_ROWS)): return false
+	var today: int=int(data.get("day",1)) if is_number(data.get("day",1)) else 1
 	if not data.has("markets") or not data.markets is Array or data.markets.size()!=markets.size(): return false
 	var rows: Array[Dictionary]=[]
 	for raw in data.npcs:
@@ -633,6 +649,7 @@ func restore(data: Dictionary) -> bool:
 		if not is_number(raw.pos[0]) or not is_number(raw.pos[1]) or not is_number(raw.target[0]) or not is_number(raw.target[1]): return false
 		var n: Dictionary=raw.duplicate(true)
 		Society.migrate(n,int(data.deeds) if is_number(data.get("deeds")) else 0)
+		Family.migrate(n,today)
 		for key in npcs[0].keys():
 			if not n.has(key): return false
 			if key in ["pos","target"]: continue
@@ -647,17 +664,25 @@ func restore(data: Dictionary) -> bool:
 		for other in n.relations:
 			if not is_number(n.relations[other]): return false
 			n.relations[other]=int(n.relations[other])
-		if not Society.valid(n,npcs.size(),int(data.get("deeds",0)) if is_number(data.get("deeds",0)) else -1): return false
+		if not Society.valid(n,maxi(data.npcs.size(),Justice.FIRST+6),int(data.get("deeds",0)) if is_number(data.get("deeds",0)) else -1): return false
+		if not Family.valid(n,maxi(data.npcs.size(),Justice.FIRST+6),today): return false
 		if not Color.html_is_valid(n.color): return false
 		if not Mind.ACTIONS.has(n.action) and (n.alive or n.action!="deceased"): return false
 		n.pos=Vector2(float(raw.pos[0]),float(raw.pos[1]))
 		n.target=Vector2(float(raw.target[0]),float(raw.target[1]))
 		if n.id!=rows.size() or n.wheat<0 or n.flour<0: return false
 		if n.home<0 or n.home>=markets.size() or n.village<0 or n.village>=markets.size(): return false
-		n.held=clampi(n.held,0,int(data.get("turn",0))+Justice.SENTENCE*npcs.size()) if is_number(data.get("turn",0)) else 0
+		n.held=clampi(n.held,0,int(data.get("turn",0))+Justice.SENTENCE*ROUND) if is_number(data.get("turn",0)) else 0
 		rows.append(n)
 	# Before v0.9 there were no guards or bandits. They arrive now, as in a new world.
-	while rows.size()<npcs.size(): rows.append(Justice.newcomer(rows.size()))
+	while rows.size()<Justice.FIRST+6:
+		rows.append(Justice.newcomer(rows.size()))
+		Family.migrate(rows[-1],today)
+	for n in rows:
+		# A marriage takes two.
+		if n.partner>=0 and rows[n.partner].partner!=n.id: return false
+	var places:=Family.seating(rows,data.get("seats"))
+	if places.is_empty(): return false
 	var new_markets: Array[Dictionary]=[]
 	for m in data.markets:
 		if not m is Dictionary or not m.has_all(["food","goods","gold"]): return false
@@ -674,6 +699,8 @@ func restore(data: Dictionary) -> bool:
 	var new_thefts=Society.restore_thefts(data.get("thefts"),rows,int(data.get("deeds",0)))
 	if new_thefts==null: return false
 	npcs=rows
+	seats=places
+	family.asked.clear()
 	thefts=new_thefts
 	markets=new_markets
 	detours.clear()
@@ -691,5 +718,5 @@ func restore(data: Dictionary) -> bool:
 	blight_village=int(data.get("blight_village",-1))
 	deeds=int(data.get("deeds",0))
 	# Older saves have no cooldown, and none can be longer than one round of villagers.
-	traveler_works_at=clampi(int(data.get("traveler_works_at",0)),0,turn+npcs.size())
+	traveler_works_at=clampi(int(data.get("traveler_works_at",0)),0,turn+ROUND)
 	return true

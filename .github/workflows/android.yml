@@ -108,6 +108,11 @@ jobs:
           set -o pipefail
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/justice.gd -- --test 2>&1 | tee /tmp/justice.log
           ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/justice.log
+      - name: Test families, aging and inheritance
+        run: |
+          set -o pipefail
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/family.gd -- --test 2>&1 | tee /tmp/family.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/family.log
       - name: Run the stolen-bread benchmark
         run: |
           set -o pipefail

@@ -248,8 +248,8 @@ func stock_lines() -> void:
 
 # Runs villager `id`'s real turn.
 func take_turn(sim,id: int,enemies: Array=[]) -> void:
-	sim.cursor=id
-	sim.clock=0.65
+	sim.cursor=sim.seats.find(id)
+	sim.clock=Simulation.TURN/2
 	sim.advance(0.0,enemies,terrain)
 
 # Elara (0) has arrived to give food to starving Tobyn (2).
@@ -783,9 +783,9 @@ func chain() -> void:
 	# The Traveler works at a villager's pace.
 	sim.traveler.merge({"wheat":2,"flour":0,"food":0,"goods":0},true)
 	check(sim.traveler_work("mill") and sim.traveler.flour==1 and not sim.traveler_work("mill"),"the Traveler can mill, one batch at a time")
-	sim.turn+=sim.npcs.size()
+	sim.turn+=sim.ROUND
 	check(sim.traveler_work("bake") and sim.traveler.food==1 and not sim.traveler_work("bake"),"and bake")
-	sim.turn+=sim.npcs.size()
+	sim.turn+=sim.ROUND
 	check(not sim.traveler_work("bake"),"but not without flour")
 	sim.traveler.gold=50
 	for stock in range(0,41):
@@ -799,7 +799,7 @@ func chain() -> void:
 	var fresh=Simulation.new()
 	fresh.traveler.wheat=2
 	check(fresh.restore(saved.duplicate(true)) and not fresh.traveler_work("mill"),"a restored world remembers the Traveler is tired")
-	fresh.turn+=sim.npcs.size()-6
+	fresh.turn+=sim.ROUND-6
 	check(not fresh.traveler_work("mill"),"until the very last turn")
 	fresh.turn+=1
 	check(fresh.traveler_work("mill"),"and then lets them work")
@@ -808,7 +808,7 @@ func chain() -> void:
 	check(fresh.restore(rested) and fresh.traveler_works_at==0,"an older save starts rested, even in a running world")
 	var odd: Dictionary=saved.duplicate(true)
 	odd.traveler_works_at=999999
-	check(fresh.restore(odd) and fresh.traveler_works_at==fresh.turn+fresh.npcs.size(),"a wait is never longer than one round")
+	check(fresh.restore(odd) and fresh.traveler_works_at==fresh.turn+fresh.ROUND,"a wait is never longer than one round")
 	for edit in [["traveler_works_at","soon"],["npc",-1],["market",-1]]:
 		odd=saved.duplicate(true)
 		if edit[0]=="npc": odd.npcs[3].wheat=-1

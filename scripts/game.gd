@@ -71,6 +71,7 @@ var buy_draught_button: Button
 var market_buttons: Dictionary={} # Other market deals, by kind.
 var deal_buttons: Dictionary={} # Dealings with the selected villager, by name.
 var demand_buttons: Dictionary={} # Answers to a robber or a guard.
+const MOURNING:=20 # Days a grave is shown.
 var blows: Dictionary={} # Seconds until each attacking bandit can strike again, by id.
 var steal_armed:=-1 # Stealing takes two taps, so nobody does it by accident.
 var health_bar: ProgressBar
@@ -463,7 +464,7 @@ func npc_details(n: Dictionary,line: String) -> String:
 	var inner: Dictionary=sim.society.inner_state(n)
 	var lines: Array=inner.people+inner.facts+n.memory.slice(0,4)
 	var memory: String="No memories yet." if lines.is_empty() else "\n".join(lines)
-	return "“"+line+"”\n\nGoal: "+Simulation.Society.capital(inner.goal)+"\nNow: "+n.action.capitalize()+"    Food: "+str(n.food)+"    Gold: "+str(n.gold)+"    Bond: "+str(n.affinity)+"\nEnergy: "+str(int(n.reserve))+"/100    Vitality: "+str(int(n.vitality))+"/100\n\nRecent memories\n"+memory
+	return "“"+line+"”\n\n"+sim.family.about(n)+"\nGoal: "+Simulation.Society.capital(inner.goal)+"\nNow: "+n.action.capitalize()+"    Food: "+str(n.food)+"    Gold: "+str(n.gold)+"    Bond: "+str(n.affinity)+"\nEnergy: "+str(int(n.reserve))+"/100    Vitality: "+str(int(n.vitality))+"/100\n\nRecent memories\n"+memory
 
 func open_speech() -> void:
 	if modal!="": return
@@ -527,6 +528,7 @@ func perception(n: Dictionary,event: Dictionary) -> Dictionary:
 
 func start_thought(n: Dictionary,event: Dictionary,urgent: bool=false) -> bool:
 	active_speech={}
+	if n.role=="child": return false # Children answer only with fixed phrases.
 	if not event.is_empty() and event.depth>=Speech.MAX_DEPTH: return false
 	var heard: String=event.get("text","")
 	var known:=perception(n,event)
@@ -557,7 +559,7 @@ func unable_to_reply(n: Dictionary) -> bool:
 func simple_reply(n: Dictionary,event: Dictionary) -> void:
 	sim.speech.consume(int(n.id),int(event.id))
 	if unable_to_reply(n): return
-	announce(n,sim.npc_speak(n,sim.mind.speak(sim.context(n),n.action),"talk",int(event.depth)+1,true,true),true," with a stock phrase")
+	announce(n,sim.npc_speak(n,sim.family.child_line(n) if n.role=="child" else sim.mind.speak(sim.context(n),n.action),"talk",int(event.depth)+1,true,true),true," with a stock phrase")
 
 func announce(n: Dictionary,spoken: Dictionary,to_player: bool,source: String="") -> void:
 	if spoken.is_empty(): return
@@ -572,7 +574,7 @@ func background_thought() -> void:
 		for offset in sim.npcs.size():
 			var idx: int=(llm_cursor+offset)%sim.npcs.size()
 			var n: Dictionary=sim.npcs[idx]
-			if not n.alive: continue
+			if not n.alive or n.role=="child": continue
 			var event: Dictionary=sim.speech.peek(int(n.id))
 			if not event.is_empty() and event.depth>=Speech.MAX_DEPTH:
 				sim.speech.consume(int(n.id),int(event.id))
@@ -651,7 +653,7 @@ func update_deals() -> void:
 	deal_buttons.tool.text="Give tool  •  %d" % tools
 	deal_buttons.tool.disabled=tools<=0
 	deal_buttons.steal.text="Steal ration"
-	deal_buttons.steal.disabled=n.food<=0
+	deal_buttons.steal.disabled=n.food<=0 or n.role=="child"
 	for key in deal_buttons: deal_buttons[key].show()
 	deal_buttons.back.visible=not sim.society.owed_by_traveler(n).is_empty()
 	deal_buttons.back.disabled=provisions<=0
@@ -1062,12 +1064,20 @@ func _draw() -> void:
 			"npc":
 				var n: Dictionary=item.data
 				if not n.alive:
+					if sim.day-n.died>MOURNING: continue
 					draw_rect(Rect2(p-Vector2(8,11),Vector2(16,18)),Color("#92958a"))
 					draw_line(p+Vector2(-6,-4),p+Vector2(6,-4),Color("#515850"),2)
 					if player.distance_to(p)<95: nameplate(p+Vector2(0,-20),n.name+" · deceased",Color("#d5c7b1"),13)
 					continue
-				character(p,Color(n.color),Color("#d8ba93"),false,Vector2.DOWN)
-				outfit(p,n)
+				var years: int=sim.family.age(n)
+				if n.role=="child":
+					var size:=0.5+0.4*years/18.0
+					draw_set_transform(p,0,Vector2(size,size))
+					character(Vector2.ZERO,Color(n.color),Color("#d8ba93"),false,Vector2.DOWN)
+					draw_set_transform(Vector2.ZERO)
+				else:
+					character(p,Color(n.color),Color("#d8ba93"),false,Vector2.DOWN,Color("#c9c5bb") if years>=sim.family.ELDER else Color("#4b3d35"))
+					outfit(p,n)
 				# Where villagers stand together, name only the one you would talk to.
 				var important: bool=player.distance_to(p)<95 and (closest<0 or closest==int(n.id) or p.distance_to(sim.npcs[closest].pos)>70)
 				if important:
@@ -1115,7 +1125,7 @@ func nameplate(p: Vector2,txt: String,color: Color,fs: int=14) -> void:
 	draw_rect(Rect2(p-Vector2(w/2+4,fs),Vector2(w+8,fs+4)),Color(.06,.1,.12,.88))
 	draw_string(font,p-Vector2(w/2,0),txt,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,color)
 
-func character(p: Vector2,c: Color,skin: Color,hero: bool,dir: Vector2) -> void:
+func character(p: Vector2,c: Color,skin: Color,hero: bool,dir: Vector2,hair: Color=Color("#4b3d35")) -> void:
 	var foot:=sin(anim*7.0+p.x*.05)*1.5
 	draw_circle(p+Vector2(0,3),13,Color(.06,.09,.10,.42))
 	draw_rect(Rect2(p+Vector2(-7,-6+foot),Vector2(5,12)),Color("#263331"))
@@ -1125,7 +1135,7 @@ func character(p: Vector2,c: Color,skin: Color,hero: bool,dir: Vector2) -> void:
 	draw_rect(Rect2(p+Vector2(-11,-20),Vector2(4,13)),skin)
 	draw_rect(Rect2(p+Vector2(7,-20),Vector2(4,13)),skin)
 	draw_rect(Rect2(p+Vector2(-8,-34),Vector2(16,14)),skin)
-	draw_rect(Rect2(p+Vector2(-9,-35),Vector2(18,6)),Color("#4b3d35"))
+	draw_rect(Rect2(p+Vector2(-9,-35),Vector2(18,6)),hair)
 	draw_rect(Rect2(p+Vector2(-4,-28),Vector2(2,3)),Color("#253236"))
 	draw_rect(Rect2(p+Vector2(3,-28),Vector2(2,3)),Color("#253236"))
 	draw_rect(Rect2(p+Vector2(-8,-9),Vector2(16,3)),Color("#524338"))

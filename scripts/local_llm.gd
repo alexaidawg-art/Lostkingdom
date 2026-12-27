@@ -5,7 +5,7 @@ signal failed(reason: String)
 const Simulation := preload("res://scripts/simulation.gd")
 const Realm := preload("res://scripts/realm.gd")
 const URL := "http://127.0.0.1:8080/v1/chat/completions"
-const ACTIONS := ["work","eat","rest","socialize","travel","shelter","trade","ask","steal","give","confront","rob","arrest"]
+const ACTIONS := ["work","eat","rest","socialize","travel","shelter","trade","ask","steal","give","confront","rob","arrest","propose"]
 const ACTION_HINTS := {"work":"earn coins","eat":"when hungry and carrying food","rest":"when tired","socialize":"when nothing is urgent","travel":"visit another village","shelter":"hide from danger","trade":"buy food or sell goods"}
 const MODEL := "Qwen_Qwen3-0.6B-Q4_K_M.gguf"
 const MODEL_HASH := "9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14"
@@ -118,19 +118,20 @@ static func situation_for(n: Dictionary,world: String,player_message: String,per
 	var personality: String="sociable" if n.social else ("curious and independent" if n.explore else "practical and hardworking")
 	var heading: String=Realm.VILLAGES[Realm.nearest_village(n.target)].name if n.action=="travel" else ""
 	var home: Dictionary=Realm.VILLAGES[int(n.home)]
-	return {"name":n.name,"role":n.role,"personality":personality,"home":home.name,"home_trade":home.trade,"location":world,"activity":n.action,"heading":heading,"hunger":100-int(n.reserve),"fatigue":int(n.fatigue*100),"health":int(n.vitality),"food":int(n.food),"gold":int(n.gold),"wheat":int(n.wheat),"flour":int(n.flour),"bond":int(n.affinity),"nearby":perception.get("nearby",[]),"memory":memories,"heard_from":perception.get("speaker","Traveler" if not player_message.is_empty() else ""),"heard_words":player_message.left(120),"allowed_actions":allowed,"goal":perception.get("goal",""),"facts":perception.get("facts",[]),"people":perception.get("people",[]),"options":perception.get("options",{}),"sells_at":perception.get("sells_at",0)}
+	return {"name":n.name,"role":n.role,"personality":personality,"home":home.name,"home_trade":home.trade,"location":world,"activity":n.action,"heading":heading,"hunger":100-int(n.reserve),"fatigue":int(n.fatigue*100),"health":int(n.vitality),"food":int(n.food),"gold":int(n.gold),"wheat":int(n.wheat),"flour":int(n.flour),"bond":int(n.affinity),"nearby":perception.get("nearby",[]),"memory":memories,"heard_from":perception.get("speaker","Traveler" if not player_message.is_empty() else ""),"heard_words":player_message.left(120),"allowed_actions":allowed,"family":perception.get("family",""),"goal":perception.get("goal",""),"facts":perception.get("facts",[]),"people":perception.get("people",[]),"options":perception.get("options",{}),"sells_at":perception.get("sells_at",0)}
 
 # Plain sentences rather than raw numbers, which small models recite ("a hunger of 20").
 static func describe(s: Dictionary) -> String:
 	var role: String=s.get("role","villager")
 	var lines: Array[String]=["You are %s, a %s %s. Your home is %s." % [s.get("name","a villager"),s.get("personality","practical"),role,s.get("home","the village")]]
+	if not str(s.get("family","")).is_empty(): lines.append(s.family)
 	match role:
 		"farmer": lines.append("You farm the land and grow wheat. Your village is known for %s." % s.get("home_trade","grain"))
 		"baker": lines.append("You bake bread from flour and sell it at the market.")
 		"wanderer": lines.append("You travel between the villages, milling flour and making tools for a living.")
 		"guard": lines.append("You keep watch over two villages and stop thieves and robbers. The village pays you a little.")
 		"bandit": lines.append("You live in a camp in the woods with other outlaws, and rob people when you have no food or coins.")
-	var doing: String={"work":"working","eat":"eating","rest":"resting","socialize":"talking with neighbors","travel":"travelling","shelter":"hiding from danger","trade":"trading at the market","ask":"looking for food","steal":"looking for food","give":"bringing food to someone","confront":"looking for a thief","rob":"up to no good","arrest":"chasing a criminal"}.get(s.get("activity",""),"idle")
+	var doing: String={"work":"working","eat":"eating","rest":"resting","socialize":"talking with neighbors","travel":"travelling","shelter":"hiding from danger","trade":"trading at the market","ask":"looking for food","steal":"looking for food","give":"bringing food to someone","confront":"looking for a thief","rob":"up to no good","arrest":"chasing a criminal","propose":"looking for someone you love"}.get(s.get("activity",""),"idle")
 	if not str(s.get("heading","")).is_empty(): doing+=" to "+str(s.heading)
 	lines.append("You are in %s, %s." % [s.get("location","the village"),doing])
 	# Only what stands out: a small model repeats a full list in every reply.

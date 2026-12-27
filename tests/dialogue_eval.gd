@@ -9,6 +9,8 @@ const MIN_RELEVANT:=0.5
 # id: villager (0 farmer Elara, 1 baker Bram, 2 wanderer Tobyn). set: state changes. want/reject: patterns.
 var cases: Array=[
 	{"topic":"name","id":1,"say":"What is your name?","want":"bram"},
+	{"topic":"age","id":0,"say":"How old are you?","want":"\\b20\\b|twenty"},
+	{"topic":"spouse","id":0,"set":{"partner":1},"say":"Are you married?","want":"bram|yes|married","reject":"not married"},
 	{"topic":"job","id":0,"say":"What do you do for a living?","want":"farm|grow|grain|land|crop"},
 	{"topic":"job detail","id":0,"say":"What are you growing?","want":"grain|wheat|crop|food"},
 	{"topic":"hungry","id":1,"set":{"reserve":15.0,"food":0},"say":"Are you hungry?","want":"yes|hungry|starv|food|eat","reject":"not hungry|well fed|not very hungry"},
@@ -103,6 +105,8 @@ func longest(engine: Object) -> bool:
 	sim.society.adjust(n,16,"gratitude",20.0)
 	n.memory=["Heard Cassian: I heard the merchants of Ironhollow have no bread left to sell.","Heard Kestrel: I think the wolves came down from the northern woods last night.","Heard Nessa: we should gather timber before the first snow falls on Duskvale."]
 	n.action="travel"
+	n.partner=17
+	for id in [15,16]: sim.npcs[id].parents=[4]
 	var known: Dictionary=sim.society.inner_state(n)
 	known.speaker="Traveler"
 	known.nearby=["Kestrel (wanderer)","Cassian (baker)","Nessa (farmer)"]

@@ -77,7 +77,7 @@ func run() -> void:
 	check(candidate.action=="eat" and tested.llm_actions==1,"stale LLM proposal cannot override urgent hunger")
 	candidate.fatigue=0.0; candidate.reserve=90.0; candidate.hunger=0.1; candidate.food=2
 	check(tested.propose_llm(1,"socialize"),"and another can follow")
-	tested.turn+=tested.npcs.size()*3
+	tested.turn+=tested.ROUND*3
 	tested.decide(candidate,false)
 	check(tested.llm_actions==1 and tested.llm_proposals.is_empty(),"expired LLM proposals cannot affect later turns")
 	var n: Dictionary=sim.npcs[0]
@@ -129,7 +129,7 @@ func run() -> void:
 	game.work_here("mill")
 	game.work_here("bake")
 	check(game.wheat==0 and game.flour==1 and game.provisions==food,"milling takes a while")
-	game.sim.turn+=game.sim.npcs.size()
+	game.sim.turn+=game.sim.ROUND
 	game.work_here("bake")
 	check(game.flour==0 and game.provisions==food+1,"then they can bake a ration")
 	var rects: Array=[]
