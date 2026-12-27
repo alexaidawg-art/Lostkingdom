@@ -309,8 +309,8 @@ func bequeath(n: Dictionary) -> void:
 		for i in to.size(): Society.transfer(n,sim.npcs[to[i]],item,ceili(float(n[item])/(to.size()-i)))
 	if left==0: return
 	var names: Array=to.map(func(id): return sim.npcs[id].name)
-	sim.record("What %s owned went to %s." % [n.name,"the village" if to.is_empty() else " and ".join(names)])
-	sim.note("%s left everything to %s" % [n.name,"the village" if to.is_empty() else " and ".join(names)])
+	sim.record("What %s owned went to %s." % [n.name,"the village" if to.is_empty() else listed(names)])
+	sim.note("%s left everything to %s" % [n.name,"the village" if to.is_empty() else listed(names)])
 
 # Children grow up with their parents' stories: half of a strong grudge or debt of thanks lives on.
 func hand_down(n: Dictionary,child: Dictionary) -> void:
@@ -389,12 +389,15 @@ func welcome() -> void:
 	sim.note("%s settled in %s" % [n.name,Realm.VILLAGES[home].name])
 
 # --- Words
+static func listed(names: Array) -> String:
+	return str(names[0]) if names.size()==1 else ", ".join(names.slice(0,-1))+" and "+str(names[-1])
+
 func about(n: Dictionary) -> String:
 	var parts: Array=["Age %d" % age(n)]
 	if n.partner>=0: parts.append("married to "+sim.npcs[n.partner].name)
 	var young:=living(children(n)).map(func(id): return sim.npcs[id].name)
-	if not young.is_empty(): parts.append("parent of "+" and ".join(young))
-	if is_child(n): parts.append("child of "+" and ".join(n.parents.map(func(id): return sim.npcs[id].name)))
+	if not young.is_empty(): parts.append("parent of "+listed(young))
+	if is_child(n): parts.append("child of "+listed(n.parents.map(func(id): return sim.npcs[id].name)))
 	return ", ".join(parts)
 
 # For the villager's own prompt. Short: a small model repeats whatever it is given.
@@ -402,7 +405,7 @@ func told(n: Dictionary) -> String:
 	var text: String="You are %d years old." % age(n)
 	if n.partner>=0: text+=" You are married to %s." % sim.npcs[n.partner].name
 	var young:=living(children(n)).slice(0,2).map(func(id): return sim.npcs[id].name)
-	if not young.is_empty(): text+=" Your %s %s." % ["child is" if young.size()==1 else "children are"," and ".join(young)]
+	if not young.is_empty(): text+=" Your %s %s." % ["child is" if young.size()==1 else "children are",listed(young)]
 	return text
 
 # --- Saves
