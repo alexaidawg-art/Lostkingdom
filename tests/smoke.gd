@@ -71,7 +71,7 @@ func run() -> void:
 	check(tested.propose_llm(1,"socialize") and tested.total_actions==total_before,"LLM queues rather than performing bonus actions")
 	tested.decide(candidate,false)
 	check(candidate.action=="socialize" and tested.llm_actions==1 and tested.total_actions==total_before+1,"LLM proposal consumed during normal decision")
-	check(tested.propose_llm(1,"work"),"a comparable proposal waits for the next decision")
+	check(tested.propose_llm(1,"trade"),"a comparable proposal waits for the next decision")
 	candidate.reserve=10; candidate.hunger=.9
 	tested.decide(candidate,false)
 	check(candidate.action=="eat" and tested.llm_actions==1,"stale LLM proposal cannot override urgent hunger")
@@ -119,6 +119,28 @@ func run() -> void:
 	var food: int=game.provisions
 	game.buy_food()
 	check(game.gold==pgold-expected_price and game.provisions==food+1,"player purchases finite market food")
+	var purse: int=game.gold
+	game.gold=5
+	var sacks: int=game.sim.markets[game.sim.traveler.village].wheat
+	game.market_deal("buy wheat")
+	food=game.provisions
+	game.work_here("bake")
+	check(game.wheat==1 and game.flour==0 and game.provisions==food and game.sim.markets[game.sim.traveler.village].wheat==sacks-1,"the player buys wheat, but cannot bake it")
+	game.work_here("mill")
+	game.work_here("bake")
+	check(game.wheat==0 and game.flour==1 and game.provisions==food,"milling takes a while")
+	game.sim.turn+=game.sim.npcs.size()
+	game.work_here("bake")
+	check(game.flour==0 and game.provisions==food+1,"then they can bake a ration")
+	var rects: Array=[]
+	for b in game.market_buttons.values()+[game.buy_food_button,game.buy_draught_button]: rects.append(Rect2(b.position,Vector2(b.size.x,45))) # Headless fonts measure taller than real ones.
+	var clash:=false
+	for i in rects.size():
+		if rects[i].intersects(game.info_text.get_rect()): clash=true
+		for j in i:
+			if rects[i].intersects(rects[j]): clash=true
+	check(not clash and game.market_buttons.values().all(func(b): return b.visible),"market buttons do not overlap "+str([game.info_text.get_rect(),rects]))
+	game.gold=purse
 	game.close_modal()
 	game.player=game.sim.npcs[0].pos
 	game.interact()

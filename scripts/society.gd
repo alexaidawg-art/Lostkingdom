@@ -302,8 +302,9 @@ func candidates(n: Dictionary,danger: bool=false) -> Array:
 	var add:=func(verb: String,score: float,why: String="",who: int=UNKNOWN) -> void:
 		options.append({"verb":verb,"who":who,"score":score,"why":why})
 	# Farmers eat from their own fields. Others can only forage, which often fails.
-	var wage: float=0.95 if harvest else 0.66
-	add.call("work",wage if hungry else 0.5+(0.1 if n.gold<4 else 0.0)+(0.15 if goal.kind in ["store","save"] else 0.0),"grow food" if harvest else ("look for wild food" if sim.must_forage(n) else "make goods to sell"))
+	var task: String=sim.job(n)
+	var wage: float=0.95 if harvest or (n.role!="farmer" and task in ["bake","cook"]) else 0.66
+	add.call("work",wage if hungry else 0.5+(0.1 if n.gold<4 else 0.0)+(0.15 if goal.kind in ["store","save"] else 0.0)+(0.15 if n.role!="farmer" and task in ["bake","mill"] else 0.0),"grow wheat" if harvest else ("tend the fields" if n.role=="farmer" else {"bake":"bake bread","mill":"mill flour","cook":"cook a plain meal","forage":"look for wild food","craft":"make tools to sell"}[task]))
 	add.call("rest",n.fatigue*0.75,"recover your strength")
 	var news:=gossip(n)
 	var chat: float=0.35+(0.2 if n.social else 0.0)+(0.15 if not news.is_empty() else 0.0)+(0.15 if goal.kind=="befriend" else 0.0)+(0.3 if goal.kind=="find_thief" else 0.0)
@@ -312,11 +313,13 @@ func candidates(n: Dictionary,danger: bool=false) -> Array:
 	add.call("travel",0.97 if refuge else trip,"seek food in another village" if refuge else ("visit "+Realm.VILLAGES[goal.who].name if goal.kind=="explore" else "visit another village"))
 	if legal.has("eat"): add.call("eat",0.4+need*0.6 if n.reserve<60 else 0.05,"eat one ration")
 	if legal.has("trade"):
-		var sells: float=0.4+(0.15 if n.role=="merchant" else 0.0)+(0.1 if goal.kind=="save" else 0.0)+0.05*n.goods if sim.can_sell(n) else 0.0
+		var sells: float=0.4+(0.15 if n.role=="baker" else 0.0)+(0.1 if goal.kind=="save" else 0.0)+0.05*n.goods if sim.can_sell(n) else 0.0
 		if sells>0.0 and hungry and market.food>0: sells=0.85 # The quickest way to a meal.
 		if sim.can_buy_tool(n): sells=0.7
+		var material: String=sim.supply(n)
+		if sells==0.0 and material!="" and not hungry: sells=0.6
 		var buys: float=0.45+need*0.3 if n.food<2 and context[6] else 0.0
-		add.call("trade",maxf(sells,buys),"buy food" if buys>sells else ("buy a new tool" if n.role=="farmer" else "sell goods"))
+		add.call("trade",maxf(sells,buys),"buy food" if buys>sells else ({"food":"sell bread","flour":"sell flour","wheat":"sell wheat","goods":"sell tools"}.get(sim.sale(n),"buy %s to work with" % material if material!="" else "buy a new tool")))
 	people(n,goal,hungry,add)
 	var habit: String=sim.mind.choose(context)
 	for option in options:
@@ -594,6 +597,9 @@ static func migrate(n: Dictionary,deeds: int) -> void:
 	# Earlier versions did not keep these, so anything up to now may already have been counted.
 	if not n.has("past_deed"): n.past_deed=deeds
 	if not n.has("met_day"): n.met_day=0
+	for key in ["wheat","flour"]:
+		if not n.has(key): n[key]=0
+	if n.get("role")=="merchant": n.role="baker" # Before v0.8.
 	for key in [["bonds",{}],["facts",[]],["goal",{}],["past",[]]]:
 		if not n.has(key[0]): n[key[0]]=key[1]
 	if n.has("ties"): return
