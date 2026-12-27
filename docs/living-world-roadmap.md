@@ -80,6 +80,21 @@ Known limits:
 - The staged stolen-bread story completes less often than in v0.7 (1 of 24 runs, before 4), because neighbors give food more often.
 - Balanced on three seeds, without an active player, and not yet played on a phone.
 
+## v0.9: Guards and bandits
+- **Six newcomers** with the same needs, pockets, memory, feelings and turns as the villagers: guards Hale, Corin and Isolde, and bandits Skerry, Brannoch and Tamsin, who camp between the villages.
+- **Bandits** rob when they are short of food or coins, forage badly, and buy when they can pay. They leave people their last ration, spare whoever was kind to them, avoid whoever beat them, and hesitate near a guard. Brave villagers fight back; others hand over what they carry and call for help.
+- **Guards** walk between two villages and are paid by them in bread or coins, when there is any. They act only on crimes they saw or were told of. Robbers are held for about eight hours, fed, and what is left of the loot goes back. Someone who stole while starving is warned instead. A guard with few scruples and an empty purse takes a bribe.
+- **The Traveler** can give in to a robber or refuse and fight. A beaten bandit yields, returns what they took from the Traveler and remembers it. A guard who knows of a theft by the Traveler asks for a fine.
+- **Nothing is minted:** robberies, wages, bribes, fines and returned loot only move existing food and coins. Nobody is killed in these fights.
+- **Fixed, also in v0.8:** a monster by the road could trap a hungry villager between setting out and fleeing until they starved. They now look for food at home for a while first.
+- **Saves:** worlds from before v0.9 load, and the newcomers arrive in them.
+
+Known limits:
+- The shrine creatures and Hollow scouts are still scripted: no hunger, and they still pay newly made coins.
+- Bandits have no leader and do not gather friends for revenge. Everyone flees and fights alone.
+- Demands and chases are not saved; the people involved decide again after loading.
+- Balanced on three seeds without an active player, and not yet played on a phone.
+
 ## Later: Economy and inhabitants
 - Owner-operated stalls, more goods, and prices that follow supply and demand for everything.
 - Jobs, schedules and freely chosen goals. Guard, baker, farmer, trader and wanderer as roles, not invulnerable scripts.

@@ -783,9 +783,9 @@ func chain() -> void:
 	# The Traveler works at a villager's pace.
 	sim.traveler.merge({"wheat":2,"flour":0,"food":0,"goods":0},true)
 	check(sim.traveler_work("mill") and sim.traveler.flour==1 and not sim.traveler_work("mill"),"the Traveler can mill, one batch at a time")
-	sim.turn+=18
+	sim.turn+=sim.npcs.size()
 	check(sim.traveler_work("bake") and sim.traveler.food==1 and not sim.traveler_work("bake"),"and bake")
-	sim.turn+=18
+	sim.turn+=sim.npcs.size()
 	check(not sim.traveler_work("bake"),"but not without flour")
 	sim.traveler.gold=50
 	for stock in range(0,41):
@@ -799,7 +799,7 @@ func chain() -> void:
 	var fresh=Simulation.new()
 	fresh.traveler.wheat=2
 	check(fresh.restore(saved.duplicate(true)) and not fresh.traveler_work("mill"),"a restored world remembers the Traveler is tired")
-	fresh.turn+=12
+	fresh.turn+=sim.npcs.size()-6
 	check(not fresh.traveler_work("mill"),"until the very last turn")
 	fresh.turn+=1
 	check(fresh.traveler_work("mill"),"and then lets them work")

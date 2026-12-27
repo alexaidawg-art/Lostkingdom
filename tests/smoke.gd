@@ -63,7 +63,7 @@ func run() -> void:
 	check(LocalLLM.question_echo("Are you hungry?", "are you hungry.") and not LocalLLM.question_echo("Hello", "Hello.") and not LocalLLM.question_echo("Are you hungry?", "Yes, I need bread."),"reject echoed questions, not normal greetings or answers")
 
 	var sim=Simulation.new()
-	check(sim.npcs.size()==18 and sim.markets.size()==6,"six settlements and eighteen named residents")
+	check(sim.npcs.size()==24 and sim.markets.size()==6,"six settlements, eighteen villagers, three guards and three bandits")
 	var tested=Simulation.new()
 	var candidate: Dictionary=tested.npcs[1]
 	candidate.fatigue=0.0; candidate.reserve=90.0; candidate.hunger=0.1

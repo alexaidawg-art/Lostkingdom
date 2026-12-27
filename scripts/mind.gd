@@ -13,7 +13,9 @@ const FALLBACK := {
 	"ask":"I must find someone who can spare some food.",
 	"give":"Someone needs this food more than I do.",
 	"steal":"Leave me be. I have nothing to say.",
-	"confront":"I have a matter to settle with someone."
+	"confront":"I have a matter to settle with someone.",
+	"rob":"Keep walking. You saw nothing.",
+	"arrest":"Stand aside. I am looking for someone."
 }
 var tokens: Array = []
 var vocab := {}
