@@ -678,9 +678,7 @@ func restore(data: Dictionary) -> bool:
 	while rows.size()<Justice.FIRST+6:
 		rows.append(Justice.newcomer(rows.size()))
 		Family.migrate(rows[-1],today)
-	for n in rows:
-		# A marriage takes two.
-		if n.partner>=0 and rows[n.partner].partner!=n.id: return false
+	if not Family.consistent(rows): return false
 	var places:=Family.seating(rows,data.get("seats"))
 	if places.is_empty(): return false
 	var new_markets: Array[Dictionary]=[]

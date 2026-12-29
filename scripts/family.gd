@@ -54,16 +54,16 @@ func siblings(n: Dictionary) -> Array:
 	return sim.npcs.filter(func(other): return other.id!=n.id and other.parents.any(func(p): return n.parents.has(p))).map(func(other): return int(other.id))
 
 # This person, their parents and their grandparents.
-func line(n: Dictionary) -> Array:
+static func line(rows: Array,n: Dictionary) -> Array:
 	var result: Array=[int(n.id)]
 	for p in n.parents:
 		result.append(p)
-		result.append_array(sim.npcs[p].parents)
+		result.append_array(rows[p].parents)
 	return result
 
-func related(a: Dictionary,b: Dictionary) -> bool:
-	var other:=line(b)
-	return line(a).any(func(id): return other.has(id))
+static func related(rows: Array,a: Dictionary,b: Dictionary) -> bool:
+	var other:=line(rows,b)
+	return line(rows,a).any(func(id): return other.has(id))
 
 func household(n: Dictionary) -> Array:
 	return living([int(n.partner)]+children(n)+n.parents)
@@ -74,7 +74,7 @@ func single(n: Dictionary) -> bool:
 
 # Whether these two could ever marry: both grown, unattached, near in age, no kin, on the same side of the law.
 func match_for(n: Dictionary,other: Dictionary) -> bool:
-	return other.id>=0 and single(n) and single(other) and absi(age(n)-age(other))<=AGE_GAP and (n.role=="bandit")==(other.role=="bandit") and not related(n,other)
+	return other.id>=0 and single(n) and single(other) and absi(age(n)-age(other))<=AGE_GAP and (n.role=="bandit")==(other.role=="bandit") and not related(sim.npcs,n,other)
 
 # The nearest other village with someone they could marry, if there is nobody at home. -1 if none.
 func company(n: Dictionary) -> int:
@@ -135,6 +135,8 @@ func free_seat() -> int:
 	return -1
 
 func ready_for_child(a: Dictionary,b: Dictionary) -> bool:
+	if not a.alive or not b.alive or a.partner!=b.id or b.partner!=a.id: return false
+	if is_child(a) or is_child(b) or mini(age(a),age(b))<ADULT: return false
 	if maxi(age(a),age(b))>LAST_BIRTH+AGE_GAP or mini(age(a),age(b))>LAST_BIRTH or a.village!=b.village: return false
 	if sim.day-maxi(a.last_birth,b.last_birth)<SPACING or living(children(a)).size()>=MAX_CHILDREN: return false
 	# A family needs enough to eat, and so does the village.
@@ -220,7 +222,8 @@ func raise(n: Dictionary,danger: bool) -> void:
 		break
 	if age(n)>=3 and sim.rng.randf()<0.1: sim.npc_speak(n,child_line(n),"talk",0,true)
 
-# Parents first, then the village store, then a kind neighbor.
+# Parents first, then the village store, then a kind neighbor. A parent pays the store if they can;
+# otherwise the village feeds its children for nothing.
 func fed(n: Dictionary) -> bool:
 	for p in parents_near(n):
 		if Society.transfer(p,n,"food",1): return true
@@ -418,8 +421,22 @@ static func valid(n: Dictionary,count: int,day: int) -> bool:
 	for i in n.parents.size():
 		if not Society.number(n.parents[i]) or n.parents[i]<0 or n.parents[i]>=n.id: return false
 		n.parents[i]=int(n.parents[i])
+	if n.parents.size()==2 and n.parents[0]==n.parents[1]: return false
+	if n.role=="child" and n.parents.size()!=2: return false
+	# Everyone comes of age on the day they turn 18.
+	if n.alive and (n.role=="child")!=(day-n.born<ADULT): return false
 	for key in n.traits:
 		if not key in ["honesty","generosity","courage"] or not Society.number(n.traits[key]) or n.traits[key]<0 or n.traits[key]>=1: return false
+	return true
+
+# Families only as the rules could have formed them. Checked once every row of a save is known.
+static func consistent(rows: Array) -> bool:
+	for n in rows:
+		if n.parents.any(func(id): return n.born-rows[id].born<ADULT): return false
+		if n.partner<0: continue
+		var other: Dictionary=rows[n.partner]
+		if other.partner!=n.id or not n.alive or not other.alive or is_child(n) or is_child(other): return false
+		if absi(n.born-other.born)>AGE_GAP or related(rows,n,other): return false
 	return true
 
 # Who acts in which seat. Rebuilt when a save has none, or a damaged one. Empty if too many are alive.

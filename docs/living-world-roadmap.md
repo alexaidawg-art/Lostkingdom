@@ -98,12 +98,12 @@ Known limits:
 ## v0.10: Families, aging and inheritance
 - **Age:** one day is one year. People already in the world are 20 to 50 years old on arrival. Elders walk slower, turn gray and die of old age between 62 and 85.
 - **Marriage:** two unattached adults near the same age, who are not related and both feel close enough, may marry. The one who is asked can refuse. A couple that comes to resent each other parts. Those with nobody suitable at home look for company in another village.
-- **Children:** a married couple with food, in a village with food, may have a child. Children get a name and a mix of both parents' character. Parents feed them first, then the market at the parents' cost, then kind neighbors. Nobody robs, accuses or courts them, and the LLM does not speak for them.
+- **Children:** a married couple with food, in a village with food, may have a child. Children get a name and a mix of both parents' character. Parents feed them first, then the market, then kind neighbors. Parents pay the market if they can; otherwise the village feeds its children for free. Nobody robs, accuses or courts them, and the LLM does not speak for them.
 - **Growing up:** at 18 they choose work by rules: wronged by bandits, often a guard; starved and unscrupulous, or raised at the camp, a bandit; otherwise what the village lacks, or a parent's trade.
 - **Inheritance:** pockets go to the partner, then children, parents, siblings, a close friend, or the village. Children also inherit half of a strong grudge or debt of thanks.
 - **Room for 36** people at once. The first eighteen seats keep the pace they always had, whoever is born.
 - **Staying alive:** a neighbor takes over a farm or oven nobody runs, settlers with empty pockets come when fewer than 18 adults are left, and a market with more than 40 coins pays the poorest residents overnight. All of this moves existing coins.
-- **Saves:** older worlds load; ages are assigned on loading.
+- **Saves:** older worlds load; ages are assigned on loading. A save with an impossible family is refused.
 
 Known limits:
 - The Traveler does not age, marry or inherit yet, and there are no houses to pass on.

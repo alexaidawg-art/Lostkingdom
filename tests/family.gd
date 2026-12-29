@@ -115,6 +115,14 @@ func children() -> void:
 	check(not sim.family.ready_for_child(a,b),"nor late in life")
 	a.born=70
 	b.born=70
+	b.partner=-2
+	check(not sim.family.ready_for_child(a,b),"nor unless both are married to each other")
+	b.partner=0
+	b.merge({"role":"child","born":90},true)
+	check(not sim.family.ready_for_child(a,b),"and both are adults")
+	b.merge({"role":"baker","born":70,"alive":false},true)
+	check(not sim.family.ready_for_child(a,b),"and alive")
+	b.alive=true
 	var before:=totals(sim)
 	var n: Dictionary=sim.family.birth(a,b)
 	check(n.role=="child" and n.parents==[0,1] and sim.family.age(n)==0 and totals(sim)==before,"a child is born with empty pockets")
@@ -132,6 +140,11 @@ func children() -> void:
 	var stock: int=sim.markets[0].food
 	sim.family.raise(n,false)
 	check(n.reserve>60 and a.gold<5 and sim.markets[0].food==stock-1,"or from the market, and the parent pays")
+	a.gold=0; b.gold=0; n.reserve=20.0
+	var sum:=totals(sim)
+	stock=sim.markets[0].food
+	sim.family.raise(n,false)
+	check(n.reserve>60 and sim.markets[0].food==stock-1 and totals(sim)[0]==sum[0] and totals(sim)[1]==sum[1]-1,"the village feeds a child whose parents cannot pay")
 	n.reserve=20.0
 	sim.markets[0].food=0
 	sim.family.raise(n,false)
@@ -245,6 +258,36 @@ func saves() -> void:
 		var bad: Dictionary=JSON.parse_string(text)
 		bad.npcs[2][damage[0]]=damage[1]
 		check(not Simulation.new().restore(bad),"a damaged %s is refused: %s" % damage)
+	# Families that could never have formed. Row 24 is the child of 0 and 1, who are married; 5 is dead.
+	var pair:=func(rows: Array,x: int,y: int) -> void:
+		for id in [0,1]: rows[id].partner=-2
+		rows[x].partner=y
+		rows[y].partner=x
+	for case in [
+		["a marriage with a child",func(rows): pair.call(rows,2,24)],
+		["a marriage with someone of 17",func(rows):
+			rows[3].born=83
+			pair.call(rows,2,3)],
+		["a marriage with the dead",func(rows): pair.call(rows,2,5)],
+		["a marriage only one of them knows of",func(rows): rows[1].partner=-2],
+		["a marriage between siblings",func(rows):
+			for id in [10,11]: rows[id].parents=[2,3]
+			for id in [2,3]: rows[id].born=40
+			pair.call(rows,10,11)],
+		["a marriage far apart in age",func(rows):
+			rows[3].born=70-Family.AGE_GAP-1
+			pair.call(rows,2,3)],
+		["the same parent twice",func(rows): rows[24].parents=[1,1]],
+		["a child without parents",func(rows): rows[24].parents=[]],
+		["a child with one parent",func(rows): rows[24].parents=[1]],
+		["a child with a trade",func(rows): rows[24].role="farmer"],
+		["an adult still called a child",func(rows): rows[2].role="child"],
+		["a parent who was a child at the birth",func(rows): rows[1].born=90]]:
+		var broken: Dictionary=JSON.parse_string(text)
+		case[1].call(broken.npcs)
+		var world=Simulation.new()
+		world.npcs[0].gold=77
+		check(not world.restore(broken) and world.npcs[0].gold==77 and world.npcs.size()==24,"a save with %s is refused, and the world stays as it was" % case[0])
 	var odd: Dictionary=JSON.parse_string(text)
 	odd.seats=[3,3,3]
 	var mended=Simulation.new()
