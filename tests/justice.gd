@@ -156,7 +156,7 @@ func bribe(id: int) -> bool:
 func prison() -> void:
 	var sim=scene([21])
 	var bandit: Dictionary=sim.npcs[21]
-	bandit.merge({"held":sim.turn+Justice.SENTENCE*sim.npcs.size(),"food":0,"reserve":30.0},true)
+	bandit.merge({"held":sim.turn+Justice.SENTENCE*sim.ROUND,"food":0,"reserve":30.0},true)
 	sim.markets[0].food=5
 	var spot: Vector2=bandit.pos
 	var before: int=sim.total("food")+sim.ledger.food_eaten
@@ -174,9 +174,9 @@ func living() -> void:
 	var turns: Dictionary={}
 	var was: int=round.turn
 	for i in 1171:
-		var id: int=round.cursor
+		var id: int=round.seats[round.cursor]
 		round.advance(0.01,[],game.terrain)
-		if round.turn!=was: turns[id]=int(turns.get(id,0))+1
+		if round.turn!=was and id>=0: turns[id]=int(turns.get(id,0))+1
 		was=round.turn
 	check(turns.size()==24 and turns.values().max()<=2,"everyone gets a turn every 11.7 seconds")
 	var sim=scene([18])
@@ -204,7 +204,7 @@ func living() -> void:
 	check(sim.society.candidates(n)[0].verb=="travel","someone starving seeks food in another village")
 	sim.apply(n,"shelter",true)
 	check(sim.society.candidates(n)[0].verb!="travel","but after fleeing a monster they look for food at home first")
-	sim.turn+=Simulation.SCARE*sim.npcs.size()
+	sim.turn+=Simulation.SCARE*sim.ROUND
 	check(sim.society.candidates(n)[0].verb=="travel","and try the road again later")
 
 func traveler() -> void:

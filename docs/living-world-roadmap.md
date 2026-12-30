@@ -95,6 +95,23 @@ Known limits:
 - Demands and chases are not saved; the people involved decide again after loading.
 - Balanced on three seeds without an active player, and not yet played on a phone.
 
+## v0.10: Families, aging and inheritance
+- **Age:** one day is one year. People already in the world are 20 to 50 years old on arrival. Elders walk slower, turn gray and die of old age between 62 and 85.
+- **Marriage:** two unattached adults near the same age, who are not related and both feel close enough, may marry. The one who is asked can refuse. A couple that comes to resent each other parts. Those with nobody suitable at home look for company in another village.
+- **Children:** a married couple with food, in a village with food, may have a child. Children get a name and a mix of both parents' character. Parents feed them first, then the market, then kind neighbors. Parents pay the market if they can; otherwise the village feeds its children for free. Nobody robs, accuses or courts them, and the LLM does not speak for them.
+- **Growing up:** at 18 they choose work by rules: wronged by bandits, often a guard; starved and unscrupulous, or raised at the camp, a bandit; otherwise what the village lacks, or a parent's trade.
+- **Inheritance:** pockets go to the partner, then children, parents, siblings, a close friend, or the village. Children also inherit half of a strong grudge or debt of thanks.
+- **Room for 36** people at once. The first eighteen seats keep the pace they always had, whoever is born.
+- **Staying alive:** a neighbor takes over a farm or oven nobody runs, settlers with empty pockets come when fewer than 18 adults are left, and a market with more than 40 coins pays the poorest residents overnight. All of this moves existing coins.
+- **Saves:** older worlds load; ages are assigned on loading. A save with an impossible family is refused.
+
+Known limits:
+- The Traveler does not age, marry or inherit yet, and there are no houses to pass on.
+- The kingdom shrinks when the first generation dies, and needs settlers to recover. In 60-day runs about 20 people remain.
+- The dead stay in the save, without their memories, so that family trees hold. Graves disappear after 20 days.
+- Pending proposals and refusals are not saved.
+- Balanced on three seeds without an active player.
+
 ## Later: Economy and inhabitants
 - Owner-operated stalls, more goods, and prices that follow supply and demand for everything.
 - Jobs, schedules and freely chosen goals. Guard, baker, farmer, trader and wanderer as roles, not invulnerable scripts.
@@ -103,8 +120,7 @@ Known limits:
 - Corpse persistence, looting and burial. Improve terrain rendering and phone performance before expanding populations.
 
 ## Later: Generations, social world and sandbox
-- Family, friendships, courtship and marriages among adults, births, aging, individually named children, growth, skills and inheritance.
-- Food and housing constrain population; jobs and goals can pass to successors. Observe intergenerational consequences.
+- Skills, houses that limit families and pass to heirs, and a life for the Traveler that ages too. Observe intergenerational consequences.
 - Emergent tasks built from overheard problems and world-state events.
 - Player participates in the same needs, speech, trade and action/event systems; multiple livelihoods, civic roles and world continuation after player death.
 - No automatic background simulation while app is closed until explicitly designed and tested.

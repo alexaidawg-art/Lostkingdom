@@ -53,9 +53,17 @@ func reset() -> void:
 	hostile.clear()
 
 # --- What they want
+# The two villages a guard walks between: their own, and the nearest other one.
+static func rounds(n: Dictionary) -> Array:
+	if n.id>=FIRST and n.id<FIRST+NEWCOMERS.size() and NEWCOMERS[n.id-FIRST].has("beat"): return NEWCOMERS[n.id-FIRST].beat
+	var here: Vector2=Realm.VILLAGES[n.home].pos
+	var others: Array=range(Realm.VILLAGES.size()).filter(func(v): return v!=n.home)
+	others.sort_custom(func(a,b): return here.distance_squared_to(Realm.VILLAGES[a].pos)<here.distance_squared_to(Realm.VILLAGES[b].pos))
+	return [n.home,others[0]]
+
 func new_goal(n: Dictionary) -> Dictionary:
 	if n.role=="guard":
-		var beat: Array=NEWCOMERS[n.id-FIRST].beat
+		var beat:=rounds(n)
 		return {"kind":"patrol","who":beat[1] if n.village==beat[0] else beat[0],"amount":0,"day":sim.day}
 	if not needy(n): return {"kind":"lie_low","who":Society.UNKNOWN,"amount":0,"day":sim.day}
 	# The three villages nearest the camp, avoiding those with a guard they fear.
@@ -133,7 +141,7 @@ func guard_near(n: Dictionary) -> bool:
 
 func suits(n: Dictionary,verb: String,other: Dictionary,goal: Dictionary) -> bool:
 	if verb=="arrest": return n.role=="guard" and goal.kind=="arrest" and goal.who==other.id and in_range(n,other)
-	if n.role!="bandit" or not goal.kind in ["raid","survive"] or not needy(n) or other.role in ["bandit","guard"] or other.held>0: return false
+	if n.role!="bandit" or not goal.kind in ["raid","survive"] or not needy(n) or other.role in ["bandit","guard","child"] or other.held>0: return false
 	if other.food<2 and other.gold<1: return false # Not worth it, and nobody loses their last ration.
 	if other.id==Society.TRAVELER and asked.get(int(n.id),0)==sim.day: return false
 	# Kindness and a beating are both remembered.
@@ -230,7 +238,7 @@ func arrest(guard: Dictionary,other: Dictionary) -> void:
 		sim.note("%s fought %s" % [other.name,guard.name])
 		return
 	for fact in known: restore(guard,other,fact)
-	other.held=sim.turn+SENTENCE*sim.npcs.size()
+	other.held=sim.turn+SENTENCE*sim.ROUND
 	other.action="rest"
 	other.target=other.pos
 	sim.intents.erase(int(other.id))
@@ -310,7 +318,7 @@ func traveler_gives_in(id: int) -> void:
 func traveler_refuses(id: int) -> void:
 	var n: Dictionary=sim.npcs[id]
 	if n.role=="bandit":
-		hostile[id]=sim.turn+sim.npcs.size()*3
+		hostile[id]=sim.turn+sim.ROUND*3
 		return
 	Society.adjust(n,Society.TRAVELER,"trust",-4.0)
 	Society.adjust(n,Society.TRAVELER,"grudge",3.0)

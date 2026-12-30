@@ -46,9 +46,12 @@ func run() -> void:
 	pick.seed=option("seed",1)
 	var next_proposal:=0.0
 	var cursor:=0
+	var most:=0
+	var fewest:=99
 	for n in sim.npcs: last.append(0.0)
 	while sim.day<=days:
-		var id: int=sim.cursor
+		var id: int=sim.seats[sim.cursor]
+		var pockets: Array=[sim.npcs[id].food,sim.npcs[id].gold] if id>=0 else [0,0]
 		var turn: int=sim.turn
 		var actions: int=sim.total_actions
 		sim.advance(1.0/60.0,game.enemies,game.terrain)
@@ -77,20 +80,25 @@ func run() -> void:
 		for i in mini(sim.noted-seen,sim.chronicle.size()):
 			var line: String=sim.chronicle[-1-i]
 			# "told" comes first: gossip quotes the other events.
-			for kind in ["told","robbed","arrested","fought off","fought","bribe","warned","asked","gave food","stole","accused","returned","innocent"]:
+			for kind in ["told","married","turned down","parted","was born","came of age","left everything","inherited","took over","settled in","robbed","arrested","fought off","fought","bribe","warned","asked","gave food","stole","accused","returned","innocent"]:
 				if line.contains(kind):
 					events[kind]=int(events.get(kind,0))+1
 					break
 		seen=sim.noted
-		if sim.turn==turn: continue
+		while last.size()<sim.npcs.size():
+			last.append(time)
+		for person in sim.npcs:
+			if person.alive or dead.has(int(person.id)): continue
+			dead.append(int(person.id))
+			var reach: bool=person.end=="hunger" and (pockets[0]>0 or (sim.markets[person.village].food>0 and pockets[1]>=sim.food_price(person.village)))
+			print("DEATH: day ",sim.day," ",person.name," (",person.role,", ",sim.family.age(person),") of ",person.end)
+			if person.end=="hunger" and (reach or (every>0 and not scarce)): fail("%s starved on day %d with food in reach" % [person.name,sim.day])
+		most=maxi(most,sim.npcs.size()-dead.size())
+		fewest=mini(fewest,sim.npcs.size()-dead.size())
+		if sim.turn==turn or id<0: continue
 		if sim.total_actions!=actions: verbs[sim.npcs[id].action]=int(verbs.get(sim.npcs[id].action,0))+1
 		var n: Dictionary=sim.npcs[id]
 		if not n.alive:
-			if dead.has(id): continue
-			dead.append(id)
-			var affordable: bool=sim.markets[n.village].food>0 and n.gold>=sim.food_price(n.village)
-			print("DEATH: day ",sim.day," ",n.name," food ",n.food," gold ",n.gold)
-			if n.food>0 or affordable or (every>0 and not scarce): fail("%s starved on day %d with food in reach" % [n.name,sim.day])
 			continue
 		if sim.total_actions!=actions: last[id]=time
 		longest=maxf(longest,time-last[id])
@@ -113,6 +121,9 @@ func run() -> void:
 	print("CHAIN: ",sim.ledger," | coins ",wealth)
 	for n in sim.npcs.slice(18): print("NEWCOMER: %s (%s) food %d gold %d energy %d vitality %d goal %s, %s" % [n.name,n.role,n.food,n.gold,n.reserve,n.vitality,n.goal.get("kind",""),"alive" if n.alive else "dead"])
 	print("ACTIONS: ",verbs)
+	var living: Array=sim.npcs.filter(func(n): return n.alive)
+	print("FAMILIES: ",sim.npcs.size()," ever lived, ",fewest," to ",most," at once, ",living.filter(func(n): return n.partner>=0).size()/2," couples, ",living.filter(func(n): return n.role=="child").size()," children")
+	if living.size()<12: fail("the kingdom is dying out")
 	print("SOCIAL: ",events," | food ",sim.total("food")," gold ",sim.total("gold"))
 	print("RESULT: ","passed" if problems==0 else "%d problems" % problems)
 	game.queue_free()
